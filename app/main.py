@@ -9,13 +9,14 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.security import APIKeyHeader
+from opentelemetry import trace
 
 from app.config import Settings
 from app.graph import build_graph, get_langsmith_tracer, invoke_chat_graph
 from app.providers import OpenAIProvider, ProviderError
 from app.rag import MAX_BYTES, DocumentError, RAGService
 from app.schemas import ChatRequest, ChatResponse, DocumentInfo, StatusResponse
-from app.telemetry import resolve_otlp_config, setup_telemetry
+from app.telemetry import TRACER_NAME, flush_telemetry, resolve_otlp_config, setup_telemetry
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -133,9 +134,18 @@ def create_app(service: RAGService | None = None) -> FastAPI:
 
     @app.post("/chat", response_model=ChatResponse, dependencies=protected, tags=["chat"])
     def chat(body: ChatRequest) -> ChatResponse:
-        result, latency_ms, traced = invoke_chat_graph(
-            graph, service.settings, body.document_id, body.question
-        )
+        tracer = trace.get_tracer(TRACER_NAME)
+        with tracer.start_as_current_span("pdf-rag-chat") as span:
+            span.set_attribute("langfuse.trace.name", "pdf-rag-chat")
+            span.set_attribute("input.value", body.question)
+            span.set_attribute("rag.document_id", str(body.document_id))
+            result, latency_ms, traced = invoke_chat_graph(
+                graph, service.settings, body.document_id, body.question
+            )
+            span.set_attribute("output.value", result["answer"])
+            span.set_attribute("rag.status", result["status"])
+            span.set_attribute("rag.latency_ms", latency_ms)
+        flush_telemetry()
         return ChatResponse(
             answer=result["answer"],
             status=result["status"],
@@ -149,53 +159,85 @@ def create_app(service: RAGService | None = None) -> FastAPI:
     def chat_stream(body: ChatRequest) -> StreamingResponse:
         # Validate document existence and retrieve before opening SSE stream
         # so 404/503 errors return proper HTTP status codes.
+        tracer = trace.get_tracer(TRACER_NAME)
         started = perf_counter()
-        sources = service.retrieve(body.document_id, body.question)
+        root_span = tracer.start_span("pdf-rag-chat-stream")
+        root_span.set_attribute("langfuse.trace.name", "pdf-rag-chat-stream")
+        root_span.set_attribute("input.value", body.question)
+        root_span.set_attribute("rag.document_id", str(body.document_id))
+        root_ctx = trace.set_span_in_context(root_span)
+        try:
+            with trace.use_span(root_span, end_on_exit=False):
+                sources = service.retrieve(body.document_id, body.question)
+        except Exception:
+            root_span.end()
+            flush_telemetry()
+            raise
         traced = get_langsmith_tracer(service.settings) is not None
 
         def event_stream() -> Iterator[str]:
-            if not sources:
-                fallback_text = "I could not find relevant evidence in this document."
-                yield _sse("token", {"delta": fallback_text})
+            try:
+                if not sources:
+                    fallback_text = "I could not find relevant evidence in this document."
+                    root_span.set_attribute("output.value", fallback_text)
+                    root_span.set_attribute("rag.status", "no_context")
+                    yield _sse("token", {"delta": fallback_text})
+                    yield _sse(
+                        "done",
+                        {
+                            "answer": fallback_text,
+                            "status": "no_context",
+                            "sources": [],
+                            "route": ["retrieve", "fallback"],
+                            "latency_ms": round((perf_counter() - started) * 1000, 1),
+                            "traced": traced,
+                        },
+                    )
+                    return
+
+                chunks: list[str] = []
+                with tracer.start_as_current_span(
+                    "rag.llm_generation", context=root_ctx
+                ) as gen_span:
+                    gen_span.set_attribute("gen_ai.system", "openai")
+                    gen_span.set_attribute("gen_ai.request.model", service.settings.answer_model)
+                    gen_span.set_attribute("input.value", body.question)
+                    try:
+                        stream_fn = getattr(service.provider, "stream_answer", None)
+                        if callable(stream_fn):
+                            for delta in stream_fn(body.question, sources):
+                                chunks.append(delta)
+                                yield _sse("token", {"delta": delta})
+                        else:
+                            full = service.provider.answer(body.question, sources)
+                            chunks.append(full)
+                            yield _sse("token", {"delta": full})
+                    except ProviderError as exc:
+                        gen_span.set_attribute("error", True)
+                        gen_span.set_attribute("error.message", str(exc))
+                        yield _sse("error", {"detail": str(exc)})
+                        return
+                    full_answer = "".join(chunks).strip()
+                    gen_span.set_attribute("output.value", full_answer)
+
+                latency_ms = round((perf_counter() - started) * 1000, 1)
+                root_span.set_attribute("output.value", full_answer)
+                root_span.set_attribute("rag.status", "answered")
+                root_span.set_attribute("rag.latency_ms", latency_ms)
                 yield _sse(
                     "done",
                     {
-                        "answer": fallback_text,
-                        "status": "no_context",
-                        "sources": [],
-                        "route": ["retrieve", "fallback"],
-                        "latency_ms": round((perf_counter() - started) * 1000, 1),
+                        "answer": full_answer,
+                        "status": "answered",
+                        "sources": [source.model_dump() for source in sources],
+                        "route": ["retrieve", "generate"],
+                        "latency_ms": latency_ms,
                         "traced": traced,
                     },
                 )
-                return
-
-            chunks: list[str] = []
-            try:
-                stream_fn = getattr(service.provider, "stream_answer", None)
-                if callable(stream_fn):
-                    for delta in stream_fn(body.question, sources):
-                        chunks.append(delta)
-                        yield _sse("token", {"delta": delta})
-                else:
-                    full = service.provider.answer(body.question, sources)
-                    chunks.append(full)
-                    yield _sse("token", {"delta": full})
-            except ProviderError as exc:
-                yield _sse("error", {"detail": str(exc)})
-                return
-
-            yield _sse(
-                "done",
-                {
-                    "answer": "".join(chunks).strip(),
-                    "status": "answered",
-                    "sources": [source.model_dump() for source in sources],
-                    "route": ["retrieve", "generate"],
-                    "latency_ms": round((perf_counter() - started) * 1000, 1),
-                    "traced": traced,
-                },
-            )
+            finally:
+                root_span.end()
+                flush_telemetry()
 
         return StreamingResponse(event_stream(), media_type="text/event-stream")
 
