@@ -115,8 +115,10 @@ def setup_telemetry(app: FastAPI, settings: Settings | None = None) -> trace.Tra
             _LANGCHAIN_INSTRUMENTED = True
 
     if otlp.enabled:
-        FastAPIInstrumentor.instrument_app(app)
-
+        FastAPIInstrumentor.instrument_app(
+            app,
+            exclude_spans=["send", "receive"],
+        )
     return trace.get_tracer(TRACER_NAME)
 
 
