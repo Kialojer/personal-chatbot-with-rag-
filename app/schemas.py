@@ -29,3 +29,21 @@ class ChatResponse(BaseModel):
     answer: str
     status: Literal["answered", "no_context"]
     sources: list[Source]
+    route: list[str] = Field(default_factory=list)
+    latency_ms: float | None = None
+    traced: bool = False
+
+
+class StatusResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    auth_configured: bool
+    openai_configured: bool
+    langsmith_configured: bool
+    langsmith_project: str
+    otel_configured: bool = False
+    otel_target: str = "off"
+    embedding_model: str
+    answer_model: str
+    top_k: int
+    min_similarity: float
+    documents_count: int

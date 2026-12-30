@@ -1,0 +1,14 @@
+[
+  {
+    "question": "What is the main objective or topic described in this document?",
+    "reference": "The document describes an AI-assisted customer support architecture and workflow."
+  },
+  {
+    "question": "What key components or architecture layers are mentioned in the document?",
+    "reference": "It outlines the core backend, orchestration, and retrieval or routing components."
+  },
+  {
+    "question": "What safety, governance, or guardrails are highlighted?",
+    "reference": "It highlights grounding, deterministic checks, and privacy or compliance guardrails."
+  }
+]

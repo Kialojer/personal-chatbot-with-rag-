@@ -1,0 +1,148 @@
+import base64
+
+from conftest import FakeProvider, make_pdf
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+import app.rag as rag_module
+from app.config import Settings
+from app.graph import PII_ANONYMIZER, get_langsmith_tracer
+from app.rag import RAGService
+from app.telemetry import DEFAULT_LOCAL_OTLP_ENDPOINT, resolve_otlp_config
+from eval.run_ragas import collect_rag_samples
+
+
+def test_status_and_ui_endpoints(setup):
+    client, _, _ = setup
+    ui_response = client.get("/")
+    assert ui_response.status_code == 200
+
+    status_response = client.get("/status")
+    assert status_response.status_code == 200
+    body = status_response.json()
+    assert body["status"] == "ok"
+    assert body["auth_configured"] is True
+    assert body["openai_configured"] is False
+    assert body["langsmith_configured"] is False
+    assert body["otel_configured"] is False
+    assert body["otel_target"] == "off"
+    assert body["documents_count"] == 0
+
+
+def test_chat_returns_langgraph_route_and_latency(setup):
+    client, _, _ = setup
+    doc = client.post(
+        "/documents",
+        files={"file": ("manual.pdf", make_pdf("The warranty lasts two years."))},
+    ).json()
+
+    answered = client.post(
+        "/chat", json={"document_id": doc["document_id"], "question": "Warranty?"}
+    ).json()
+    assert answered["status"] == "answered"
+    assert answered["route"] == ["retrieve", "generate"]
+    assert isinstance(answered["latency_ms"], float)
+    assert answered["traced"] is False
+
+    fallback = client.post(
+        "/chat", json={"document_id": doc["document_id"], "question": "Weather?"}
+    ).json()
+    assert fallback["status"] == "no_context"
+    assert fallback["route"] == ["retrieve", "fallback"]
+
+
+def test_langsmith_pii_anonymizer_masks_sensitive_data():
+    masked = PII_ANONYMIZER("Contact ana@example.com or +55 11 98765-4321 with CPF 123.456.789-00.")
+    assert "ana@example.com" not in masked
+    assert "123.456.789-00" not in masked
+    assert "98765-4321" not in masked
+    assert "<EMAIL>" in masked
+    assert "<CPF>" in masked
+    assert "<PHONE>" in masked
+
+
+def test_langsmith_tracer_is_disabled_without_key():
+    settings = Settings(_env_file=None, langsmith_api_key="")
+    assert get_langsmith_tracer(settings) is None
+
+
+def test_resolve_otlp_config_modes():
+    off = resolve_otlp_config(Settings(_env_file=None))
+    assert off.enabled is False
+    assert off.target == "off"
+
+    local = resolve_otlp_config(Settings(_env_file=None, otel_enabled=True))
+    assert local.enabled is True
+    assert local.endpoint == DEFAULT_LOCAL_OTLP_ENDPOINT
+
+    langfuse = resolve_otlp_config(
+        Settings(
+            _env_file=None,
+            langfuse_public_key="pk-lf-test",
+            langfuse_secret_key="sk-lf-test",
+            langfuse_base_url="https://cloud.langfuse.com",
+        )
+    )
+    assert langfuse.enabled is True
+    assert langfuse.target == "Langfuse OTLP"
+    assert langfuse.endpoint == "https://cloud.langfuse.com/api/public/otel/v1/traces"
+    expected_token = base64.b64encode(b"pk-lf-test:sk-lf-test").decode("ascii")
+    assert langfuse.headers == {"Authorization": f"Basic {expected_token}"}
+
+
+def test_rag_retrieval_emits_custom_otel_span(monkeypatch):
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(rag_module, "tracer", provider.get_tracer("document-qa-rag"))
+
+    settings = Settings(_env_file=None, embedding_dimensions=3, top_k=3, min_similarity=0.25)
+    service = RAGService(settings, FakeProvider())
+    doc = service.ingest("manual.pdf", make_pdf("The warranty lasts two years."))
+
+    hits = service.retrieve(doc.document_id, "Warranty?", tenant_id="tenant-demo")
+    assert len(hits) == 1
+    no_hits = service.retrieve(doc.document_id, "Weather?", tenant_id="tenant-demo")
+    assert no_hits == []
+
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 2
+
+    first = spans[0]
+    assert first.name == "rag.vector_retrieval"
+    assert first.attributes["rag.tenant_id"] == "tenant-demo"
+    assert first.attributes["rag.document_id"] == str(doc.document_id)
+    assert first.attributes["rag.top_k"] == 3
+    assert first.attributes["rag.retrieved_chunks"] == 1
+    assert first.attributes["rag.max_similarity_score"] == 1.0
+    assert first.attributes["rag.low_similarity_fallback"] is False
+
+    second = spans[1]
+    assert second.attributes["rag.retrieved_chunks"] == 0
+    assert second.attributes["rag.max_similarity_score"] == 0.0
+    assert second.attributes["rag.low_similarity_fallback"] is True
+
+
+def test_collect_rag_samples_for_ragas_offline(tmp_path):
+    pdf_file = tmp_path / "warranty.pdf"
+    pdf_file.write_bytes(make_pdf("The warranty lasts two years."))
+    settings = Settings(
+        _env_file=None,
+        app_api_key="test-key",
+        openai_api_key="",
+        embedding_dimensions=3,
+    )
+    dataset = [
+        {"question": "How long is the warranty?", "reference": "Two years."},
+        {"question": "What is the weather?", "reference": "Not in document."},
+    ]
+    meta, samples = collect_rag_samples(pdf_file, dataset, settings, FakeProvider())
+    assert meta == {"filename": "warranty.pdf", "pages": 1, "chunks": 1}
+    assert len(samples) == 2
+    assert samples[0]["status"] == "answered"
+    assert samples[0]["route"] == ["retrieve", "generate"]
+    assert samples[0]["retrieved_contexts"] == ["The warranty lasts two years."]
+    assert samples[1]["status"] == "no_context"
+    assert samples[1]["route"] == ["retrieve", "fallback"]
+    assert samples[1]["retrieved_contexts"] == []

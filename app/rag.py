@@ -1,14 +1,17 @@
-#test in AIhu.com.br
-
 import math
 from dataclasses import dataclass
 from io import BytesIO
 from threading import RLock
 from uuid import UUID, uuid4
+
+from opentelemetry import trace
 from pypdf import PdfReader
+
 from app.config import Settings
 from app.providers import AIProvider, ProviderError
 from app.schemas import DocumentInfo, Source
+
+tracer = trace.get_tracer("document-qa-rag")
 
 MAX_BYTES = 10_000_000
 MAX_PAGES = 20
@@ -122,27 +125,43 @@ class RAGService:
             if self._documents.pop(document_id, None) is None:
                 raise DocumentError("Document not found.", 404)
 
-    def retrieve(self, document_id: UUID, question: str) -> list[Source]:
+    def retrieve(
+        self, document_id: UUID, question: str, tenant_id: str = "local-workspace"
+    ) -> list[Source]:
         with self._lock:
             document = self._documents.get(document_id)
             if document is None:
                 raise DocumentError("Document not found.", 404)
-        vectors = self.provider.embed([question])
-        if len(vectors) != 1:
-            raise ProviderError("Embedding provider returned an unexpected vector count.")
-        query = unit_vector(vectors[0], self.settings.embedding_dimensions)
-        ranked = []
-        for chunk in document.chunks:
-            score = sum(a * b for a, b in zip(query, chunk.vector))
-            if score >= self.settings.min_similarity:
-                ranked.append(
-                    Source(
-                        chunk_id=chunk.chunk_id,
-                        page=chunk.page,
-                        text=chunk.text,
-                        similarity=round(score, 6),
+        with tracer.start_as_current_span("rag.vector_retrieval") as span:
+            span.set_attribute("rag.tenant_id", tenant_id)
+            span.set_attribute("rag.document_id", str(document_id))
+            span.set_attribute("rag.top_k", self.settings.top_k)
+            span.set_attribute("rag.min_similarity", float(self.settings.min_similarity))
+
+            vectors = self.provider.embed([question])
+            if len(vectors) != 1:
+                raise ProviderError("Embedding provider returned an unexpected vector count.")
+            query = unit_vector(vectors[0], self.settings.embedding_dimensions)
+
+            ranked = []
+            max_score = 0.0
+            for chunk in document.chunks:
+                score = sum(a * b for a, b in zip(query, chunk.vector))
+                if score > max_score:
+                    max_score = score
+                if score >= self.settings.min_similarity:
+                    ranked.append(
+                        Source(
+                            chunk_id=chunk.chunk_id,
+                            page=chunk.page,
+                            text=chunk.text,
+                            similarity=round(score, 6),
+                        )
                     )
-                )
-        return sorted(ranked, key=lambda source: source.similarity, reverse=True)[
-            : self.settings.top_k
-        ]
+            hits = sorted(ranked, key=lambda source: source.similarity, reverse=True)[
+                : self.settings.top_k
+            ]
+            span.set_attribute("rag.retrieved_chunks", len(hits))
+            span.set_attribute("rag.max_similarity_score", round(float(max_score), 6))
+            span.set_attribute("rag.low_similarity_fallback", len(hits) == 0)
+            return hits

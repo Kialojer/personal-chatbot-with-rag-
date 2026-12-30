@@ -1,7 +1,11 @@
 from typing import Protocol
+
 from openai import OpenAI, OpenAIError
+
 from app.config import Settings
 from app.schemas import Source
+
+
 class ProviderError(Exception):
     pass
 
@@ -16,7 +20,13 @@ class OpenAIProvider:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         key = settings.openai_api_key.get_secret_value()
-        self.client = OpenAI(api_key=key, timeout=30, max_retries=0) if key else None
+        if key:
+            kwargs: dict = {"api_key": key, "timeout": 30, "max_retries": 0}
+            if settings.openai_base_url.strip():
+                kwargs["base_url"] = settings.openai_base_url.strip()
+            self.client: OpenAI | None = OpenAI(**kwargs)
+        else:
+            self.client = None
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         if self.client is None:

@@ -1,0 +1,97 @@
+"""OpenTelemetry + OpenInference instrumentation for FastAPI, LangGraph, and RAG."""
+
+from __future__ import annotations
+
+import base64
+from dataclasses import dataclass
+
+from fastapi import FastAPI
+from openinference.instrumentation.langchain import LangChainInstrumentor
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+from app.config import Settings
+
+DEFAULT_LOCAL_OTLP_ENDPOINT = "http://localhost:6006/v1/traces"
+TRACER_NAME = "document-qa-rag"
+
+_PROVIDER_INITIALIZED = False
+_LANGCHAIN_INSTRUMENTED = False
+
+
+@dataclass(frozen=True)
+class OTLPConfig:
+    enabled: bool
+    target: str
+    endpoint: str
+    headers: dict[str, str]
+
+
+def resolve_otlp_config(settings: Settings) -> OTLPConfig:
+    """Resolve OTLP endpoint and headers (Langfuse Cloud OTLP or generic OTLP collector)."""
+    explicit_endpoint = settings.otel_exporter_otlp_endpoint.strip()
+    lf_pk = settings.langfuse_public_key.get_secret_value().strip()
+    lf_sk = settings.langfuse_secret_key.get_secret_value().strip()
+
+    if lf_pk and lf_sk:
+        token = base64.b64encode(f"{lf_pk}:{lf_sk}".encode()).decode("ascii")
+        base_url = settings.langfuse_base_url.strip().rstrip("/") or "https://cloud.langfuse.com"
+        endpoint = explicit_endpoint or f"{base_url}/api/public/otel/v1/traces"
+        return OTLPConfig(
+            enabled=True,
+            target="Langfuse OTLP",
+            endpoint=endpoint,
+            headers={"Authorization": f"Basic {token}"},
+        )
+
+    if explicit_endpoint:
+        return OTLPConfig(
+            enabled=True,
+            target="OTLP Collector",
+            endpoint=explicit_endpoint,
+            headers={},
+        )
+
+    if settings.otel_enabled:
+        return OTLPConfig(
+            enabled=True,
+            target="Local Phoenix OTLP",
+            endpoint=DEFAULT_LOCAL_OTLP_ENDPOINT,
+            headers={},
+        )
+
+    return OTLPConfig(enabled=False, target="off", endpoint="", headers={})
+
+
+def setup_telemetry(app: FastAPI, settings: Settings | None = None) -> trace.Tracer:
+    """Configure OpenTelemetry tracing for FastAPI and LangGraph/LangChain."""
+    global _PROVIDER_INITIALIZED, _LANGCHAIN_INSTRUMENTED
+
+    cfg = settings or Settings()
+    otlp = resolve_otlp_config(cfg)
+
+    if otlp.enabled and not _PROVIDER_INITIALIZED:
+        resource = Resource.create(
+            {
+                "service.name": "document-qa-rag-backend",
+                "deployment.environment": cfg.env,
+            }
+        )
+        provider = TracerProvider(resource=resource)
+        exporter = OTLPSpanExporter(endpoint=otlp.endpoint, headers=otlp.headers or None)
+        provider.add_span_processor(BatchSpanProcessor(exporter))
+        trace.set_tracer_provider(provider)
+        _PROVIDER_INITIALIZED = True
+
+        if not _LANGCHAIN_INSTRUMENTED:
+            LangChainInstrumentor().instrument(tracer_provider=provider)
+            _LANGCHAIN_INSTRUMENTED = True
+
+    if otlp.enabled:
+        FastAPIInstrumentor.instrument_app(app)
+
+    return trace.get_tracer(TRACER_NAME)

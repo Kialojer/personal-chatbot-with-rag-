@@ -1,9 +1,8 @@
+.env
 .venv/
 __pycache__/
-*.py[cod]
+*.pyc
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
-.env
-.env.*
-!.env.example
+eval/results/

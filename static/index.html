@@ -1,0 +1,1246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Personal PDF Chatbot · RAG, LangGraph &amp; Ragas Studio</title>
+  <style>
+    :root {
+      --navy-dark: #0b1628;
+      --navy: #142b4d;
+      --accent: #0284c7;
+      --accent-bright: #0ea5e9;
+      --accent-soft: #e0f2fe;
+      --bg-canvas: #e5ecf4;
+      --chat-well: #f1f5f9;
+      --surface: #ffffff;
+      --surface-tint: #f8fafc;
+      --border-strong: #94a3b8;
+      --border-card: #cbd5e1;
+      --border-soft: #e2e8f0;
+      --text: #0f172a;
+      --text-secondary: #334155;
+      --muted: #64748b;
+      --green: #047857;
+      --green-soft: #d1fae5;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --red: #b91c1c;
+      --red-soft: #fee2e2;
+      --purple: #6d28d9;
+      --purple-soft: #ede9fe;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg-canvas);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Executive Dark Topbar */
+    .topbar {
+      background: linear-gradient(95deg, var(--navy-dark) 0%, var(--navy) 65%, #1d406e 100%);
+      border-bottom: 2px solid #234c80;
+      padding: 13px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      box-shadow: 0 5px 18px rgba(11, 22, 40, 0.24);
+      flex-wrap: wrap;
+    }
+
+    .brand { display: flex; align-items: center; gap: 12px; }
+
+    .brand-mark {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #0ea5e9, #38bdf8);
+      color: #07192d;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 14px;
+      letter-spacing: -0.3px;
+      box-shadow: 0 3px 12px rgba(14, 165, 233, 0.35);
+      flex-shrink: 0;
+    }
+
+    .brand-text h1 {
+      font-size: 16.5px;
+      font-weight: 800;
+      color: #ffffff;
+      line-height: 1.2;
+    }
+
+    .brand-text p {
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-top: 2px;
+    }
+
+    .top-right {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      color: #f1f5f9;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .pill .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #34d399;
+      box-shadow: 0 0 6px #34d399;
+    }
+
+    .pill .dot.warn {
+      background: #fbbf24;
+      box-shadow: 0 0 6px #fbbf24;
+    }
+
+    .pill .dot.off {
+      background: #94a3b8;
+      box-shadow: none;
+    }
+
+    .key-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 10px;
+      padding: 3px 5px 3px 10px;
+    }
+
+    .key-box input {
+      background: transparent;
+      border: none;
+      outline: none;
+      color: #ffffff;
+      font-size: 12px;
+      width: 145px;
+    }
+
+    .key-box input::placeholder { color: #94a3b8; }
+
+    .key-btn {
+      border: none;
+      background: #38bdf8;
+      color: #082036;
+      font-size: 11.5px;
+      font-weight: 800;
+      padding: 5px 11px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+
+    .key-btn:hover { background: #7dd3fc; }
+
+    /* Two-column Workspace */
+    .workspace {
+      flex: 1;
+      max-width: 1480px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 20px 22px 28px;
+      display: grid;
+      grid-template-columns: 1.12fr 0.95fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 1060px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1.5px solid var(--border-strong);
+      border-radius: 16px;
+      box-shadow: 0 8px 26px rgba(15, 23, 42, 0.09);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .panel-header {
+      padding: 13px 18px;
+      border-bottom: 1.5px solid var(--border-card);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface-tint);
+    }
+
+    .panel-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--navy-dark);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .step-badge {
+      background: var(--navy);
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 9px;
+      border-radius: 999px;
+    }
+
+    /* Upload + Document Bar */
+    .doc-section {
+      padding: 14px 18px;
+      border-bottom: 1.5px solid var(--border-card);
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .upload-drop {
+      border: 1.8px dashed var(--border-strong);
+      border-radius: 12px;
+      background: var(--surface-tint);
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      transition: all 0.15s ease;
+      cursor: pointer;
+    }
+
+    .upload-drop:hover, .upload-drop.dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .upload-copy h3 {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--navy-dark);
+    }
+
+    .upload-copy p {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--navy), var(--accent));
+      color: #ffffff;
+      border: none;
+      padding: 8px 15px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+
+    .btn-primary:hover { opacity: 0.92; }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-ghost {
+      border: 1.4px solid var(--border-strong);
+      background: #ffffff;
+      color: var(--text-secondary);
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .btn-ghost:hover {
+      border-color: var(--navy);
+      background: var(--surface-tint);
+    }
+
+    .doc-list {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .doc-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 11px;
+      border-radius: 10px;
+      border: 1.5px solid var(--border-card);
+      background: var(--surface-tint);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .doc-chip:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .doc-chip.active {
+      background: var(--navy);
+      color: #ffffff;
+      border-color: var(--navy-dark);
+      box-shadow: 0 3px 9px rgba(11, 22, 40, 0.22);
+    }
+
+    .doc-chip .doc-meta {
+      font-size: 10.5px;
+      opacity: 0.8;
+      font-weight: 500;
+    }
+
+    .doc-chip .doc-del {
+      border: none;
+      background: transparent;
+      color: inherit;
+      font-size: 14px;
+      line-height: 1;
+      cursor: pointer;
+      opacity: 0.7;
+      padding: 0 2px;
+    }
+
+    .doc-chip .doc-del:hover { opacity: 1; color: #f87171; }
+
+    .banner {
+      padding: 9px 13px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 600;
+      display: none;
+    }
+
+    .banner.show { display: block; }
+    .banner.error { background: var(--red-soft); color: var(--red); border: 1px solid #fca5a5; }
+    .banner.ok { background: var(--green-soft); color: var(--green); border: 1px solid #6ee7b7; }
+
+    /* Chat Feed */
+    .chat-feed {
+      padding: 18px;
+      min-height: 360px;
+      max-height: 490px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      background: var(--chat-well);
+      box-shadow: inset 0 2px 8px rgba(15, 23, 42, 0.05);
+    }
+
+    .empty-state {
+      margin: auto;
+      text-align: center;
+      max-width: 460px;
+      padding: 24px 20px;
+      background: #ffffff;
+      border: 1.5px dashed var(--border-strong);
+      border-radius: 14px;
+      color: var(--muted);
+    }
+
+    .empty-state h3 { color: var(--navy-dark); font-size: 15px; margin-bottom: 6px; }
+    .empty-state p { font-size: 12.5px; line-height: 1.55; }
+
+    .msg-group { display: flex; flex-direction: column; gap: 8px; animation: fadeUp 0.2s ease; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+    .bubble-user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, var(--navy-dark), var(--navy));
+      color: #ffffff;
+      padding: 10px 15px;
+      border-radius: 15px 15px 4px 15px;
+      max-width: 82%;
+      font-size: 13px;
+      line-height: 1.48;
+      box-shadow: 0 3px 10px rgba(11, 22, 40, 0.2);
+    }
+
+    .agent-card {
+      align-self: flex-start;
+      background: #ffffff;
+      border: 1.5px solid var(--border-card);
+      border-left: 4px solid var(--accent);
+      border-radius: 6px 14px 14px 14px;
+      padding: 13px 15px;
+      max-width: 96%;
+      width: 100%;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .agent-card.no-context { border-left-color: var(--amber); }
+
+    .card-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-bottom: 7px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+
+    .badge {
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 3px 9px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.35px;
+    }
+
+    .badge-ok { background: var(--green-soft); color: var(--green); border: 1px solid #34d399; }
+    .badge-warn { background: var(--amber-soft); color: var(--amber); border: 1px solid #fbbf24; }
+    .badge-trace { background: var(--purple-soft); color: var(--purple); border: 1px solid #c4b5fd; }
+    .badge-muted { background: #f1f5f9; color: var(--muted); border: 1px solid var(--border-card); }
+
+    .agent-reply {
+      font-size: 13.3px;
+      line-height: 1.6;
+      color: var(--text);
+      white-space: pre-wrap;
+    }
+
+    .sources-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-top: 6px;
+      border-top: 1px dashed var(--border-card);
+    }
+
+    .sources-title {
+      font-size: 11px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--muted);
+    }
+
+    .source-item {
+      background: var(--surface-tint);
+      border: 1px solid var(--border-card);
+      border-radius: 9px;
+      padding: 8px 11px;
+      font-size: 12px;
+      line-height: 1.48;
+      color: var(--text-secondary);
+    }
+
+    .source-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--navy);
+      margin-bottom: 4px;
+    }
+
+    /* Composer */
+    .composer-area {
+      padding: 13px 18px 16px;
+      border-top: 1.5px solid var(--border-card);
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .quick-chips {
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .quick-chip {
+      border: 1px solid var(--border-card);
+      background: var(--surface-tint);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .quick-chip:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--navy-dark);
+    }
+
+    .composer-row {
+      display: flex;
+      gap: 9px;
+    }
+
+    .composer-row input {
+      flex: 1;
+      border: 1.5px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 10px 13px;
+      font-size: 13px;
+      outline: none;
+    }
+
+    .composer-row input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.14);
+    }
+
+    /* Right Panel: Tabs & Visualizer */
+    .tabs {
+      display: flex;
+      gap: 6px;
+      background: #e2e8f0;
+      padding: 3px;
+      border-radius: 9px;
+    }
+
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+
+    .tab-btn.active {
+      background: #ffffff;
+      color: var(--navy-dark);
+      box-shadow: 0 2px 5px rgba(15, 23, 42, 0.1);
+    }
+
+    .right-body {
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .tab-pane { display: none; flex-direction: column; gap: 16px; }
+    .tab-pane.active { display: flex; }
+
+    /* LangGraph Visual Diagram */
+    .graph-canvas {
+      background: var(--surface-tint);
+      border: 1.5px solid var(--border-card);
+      border-radius: 12px;
+      padding: 18px 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .g-node {
+      padding: 9px 18px;
+      border-radius: 10px;
+      border: 1.6px solid var(--border-strong);
+      background: #ffffff;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      min-width: 190px;
+      text-align: center;
+      transition: all 0.2s ease;
+    }
+
+    .g-node small {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .g-node.terminal {
+      border-radius: 999px;
+      min-width: 110px;
+      padding: 6px 16px;
+      background: #f1f5f9;
+      font-size: 11.5px;
+    }
+
+    .g-node.active-ok {
+      border-color: var(--green);
+      background: var(--green-soft);
+      color: #065f46;
+      box-shadow: 0 0 0 3px rgba(4, 120, 87, 0.15);
+    }
+
+    .g-node.active-warn {
+      border-color: var(--amber);
+      background: var(--amber-soft);
+      color: #92400e;
+      box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.15);
+    }
+
+    .g-arrow {
+      font-size: 13px;
+      color: var(--muted);
+      font-weight: 800;
+    }
+
+    .g-branch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      width: 100%;
+    }
+
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+
+    .metric-card {
+      background: var(--surface-tint);
+      border: 1px solid var(--border-card);
+      border-radius: 10px;
+      padding: 11px 13px;
+    }
+
+    .metric-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--muted);
+      letter-spacing: 0.35px;
+    }
+
+    .metric-value {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--navy-dark);
+      margin-top: 3px;
+    }
+
+    /* Ragas Panel */
+    .ragas-bar-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .ragas-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .ragas-row-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--navy-dark);
+    }
+
+    .bar-track {
+      height: 9px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), #10b981);
+    }
+
+    .code-box {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.8px;
+      line-height: 1.55;
+      overflow-x: auto;
+    }
+
+    .sample-card {
+      border: 1px solid var(--border-card);
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: var(--surface-tint);
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">RAG</div>
+      <div class="brand-text">
+        <h1>Personal PDF Chatbot Studio</h1>
+        <p>FastAPI · LangGraph · LangSmith (PII-Masked) · Ragas Evaluation</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <span class="pill" id="pill-openai"><span class="dot off"></span>OpenAI: checking...</span>
+      <span class="pill" id="pill-langsmith"><span class="dot off"></span>LangSmith: checking...</span>
+      <span class="pill" id="pill-otel"><span class="dot off"></span>OTel: checking...</span>
+      <span class="pill" id="pill-model">Model: -</span>
+      <div class="key-box">
+        <input type="password" id="api-key-input" placeholder="X-API-Key..." />
+        <button class="key-btn" id="connect-btn" type="button">Connect</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Column: Documents + Chat -->
+    <section class="panel">
+      <div class="panel-header">
+        <div class="panel-title">
+          <span class="step-badge">1</span>
+          PDF Workspace &amp; Grounded Q&amp;A
+        </div>
+        <button class="btn-ghost" id="clear-chat-btn" type="button">Clear Chat</button>
+      </div>
+
+      <div class="doc-section">
+        <div class="upload-drop" id="upload-drop">
+          <div class="upload-copy">
+            <h3>Upload a PDF document</h3>
+            <p>Readable PDF · up to 10 MB, 20 pages, 60k chars · stored in memory</p>
+          </div>
+          <button class="btn-primary" id="browse-btn" type="button">Choose PDF</button>
+          <input type="file" id="pdf-input" accept=".pdf,application/pdf" hidden />
+        </div>
+
+        <div class="banner" id="status-banner"></div>
+        <div class="doc-list" id="doc-list"></div>
+      </div>
+
+      <div class="chat-feed" id="chat-feed">
+        <div class="empty-state" id="empty-state">
+          <h3>Upload a PDF and ask grounded questions</h3>
+          <p>
+            Every answer is strictly grounded in retrieved chunks with page citations.
+            If no passage meets the cosine similarity threshold, LangGraph routes to the
+            deterministic fallback node instead of hallucinating.
+          </p>
+        </div>
+      </div>
+
+      <div class="composer-area">
+        <div class="quick-chips">
+          <button class="quick-chip" type="button" data-q="What is the main topic and goal of this document?">Main topic?</button>
+          <button class="quick-chip" type="button" data-q="Summarize the key architecture components mentioned.">Key architecture?</button>
+          <button class="quick-chip" type="button" data-q="What guardrails, limits, or safety rules are described?">Safety &amp; guardrails?</button>
+          <button class="quick-chip" type="button" data-q="What is the weather forecast on Mars tomorrow?">Test no-context fallback</button>
+        </div>
+        <form class="composer-row" id="chat-form">
+          <input
+            type="text"
+            id="question-input"
+            placeholder="Select a PDF above, then ask a question..."
+            autocomplete="off"
+          />
+          <button class="btn-primary" id="send-btn" type="submit">Ask</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Right Column: LangGraph + Ragas -->
+    <section class="panel">
+      <div class="panel-header">
+        <div class="panel-title">
+          <span class="step-badge">2</span>
+          Observability &amp; Quality Studio
+        </div>
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="graph-pane" type="button">LangGraph &amp; Trace</button>
+          <button class="tab-btn" data-tab="ragas-pane" type="button">Ragas Eval</button>
+        </div>
+      </div>
+
+      <div class="right-body">
+        <!-- Tab 1: LangGraph Visualizer -->
+        <div class="tab-pane active" id="graph-pane">
+          <div class="graph-canvas">
+            <div class="g-node terminal" id="node-start">START</div>
+            <div class="g-arrow">↓</div>
+            <div class="g-node" id="node-retrieve">
+              retrieve
+              <small>Cosine similarity · Top-K filter</small>
+            </div>
+            <div class="g-arrow">↓ Evidence ≥ min_similarity?</div>
+            <div class="g-branch">
+              <div class="g-node" id="node-generate">
+                generate
+                <small>Grounded OpenAI answer + citations</small>
+              </div>
+              <div class="g-node" id="node-fallback">
+                fallback
+                <small>Deterministic no_context guard</small>
+              </div>
+            </div>
+            <div class="g-arrow">↓</div>
+            <div class="g-node terminal" id="node-end">END</div>
+          </div>
+
+          <div class="telemetry-grid">
+            <div class="metric-card">
+              <div class="metric-label">Last Route</div>
+              <div class="metric-value" id="tel-route">—</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Latency</div>
+              <div class="metric-value" id="tel-latency">—</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Retrieved Chunks</div>
+              <div class="metric-value" id="tel-chunks">—</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Retrieval Config</div>
+              <div class="metric-value" id="tel-config">top_k=-</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Ragas Evaluation -->
+        <div class="tab-pane" id="ragas-pane">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+            <span style="font-size:12.5px; color:var(--text-secondary); font-weight:600;" id="ragas-subtitle">
+              Latest Ragas evaluation report
+            </span>
+            <button class="btn-ghost" id="refresh-ragas-btn" type="button">Refresh</button>
+          </div>
+          <div id="ragas-content"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const state = {
+      apiKey: sessionStorage.getItem("rag_api_key") || "",
+      documents: [],
+      selectedDocId: null,
+    };
+
+    const els = {
+      apiKeyInput: document.getElementById("api-key-input"),
+      connectBtn: document.getElementById("connect-btn"),
+      pillOpenAI: document.getElementById("pill-openai"),
+      pillLangSmith: document.getElementById("pill-langsmith"),
+      pillOtel: document.getElementById("pill-otel"),
+      pillModel: document.getElementById("pill-model"),
+      uploadDrop: document.getElementById("upload-drop"),
+      browseBtn: document.getElementById("browse-btn"),
+      pdfInput: document.getElementById("pdf-input"),
+      banner: document.getElementById("status-banner"),
+      docList: document.getElementById("doc-list"),
+      chatFeed: document.getElementById("chat-feed"),
+      emptyState: document.getElementById("empty-state"),
+      chatForm: document.getElementById("chat-form"),
+      questionInput: document.getElementById("question-input"),
+      sendBtn: document.getElementById("send-btn"),
+      clearChatBtn: document.getElementById("clear-chat-btn"),
+      telRoute: document.getElementById("tel-route"),
+      telLatency: document.getElementById("tel-latency"),
+      telChunks: document.getElementById("tel-chunks"),
+      telConfig: document.getElementById("tel-config"),
+      ragasContent: document.getElementById("ragas-content"),
+      ragasSubtitle: document.getElementById("ragas-subtitle"),
+      refreshRagasBtn: document.getElementById("refresh-ragas-btn"),
+    };
+
+    els.apiKeyInput.value = state.apiKey;
+
+    function showBanner(msg, type = "ok") {
+      els.banner.textContent = msg;
+      els.banner.className = `banner show ${type}`;
+      setTimeout(() => { els.banner.classList.remove("show"); }, 5000);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    function headers(extra = {}) {
+      const h = { ...extra };
+      if (state.apiKey) h["X-API-Key"] = state.apiKey;
+      return h;
+    }
+
+    async function loadStatus() {
+      try {
+        const res = await fetch("/status");
+        const data = await res.json();
+        els.pillOpenAI.innerHTML = data.openai_configured
+          ? '<span class="dot"></span>OpenAI: Connected'
+          : '<span class="dot warn"></span>OpenAI: No Key';
+        els.pillLangSmith.innerHTML = data.langsmith_configured
+          ? `<span class="dot"></span>LangSmith: ${escapeHtml(data.langsmith_project)}`
+          : '<span class="dot off"></span>LangSmith: Off';
+        els.pillOtel.innerHTML = data.otel_configured
+          ? `<span class="dot"></span>OTel: ${escapeHtml(data.otel_target)}`
+          : '<span class="dot off"></span>OTel: Off';
+        els.pillModel.textContent = `Model: ${data.answer_model}`;
+        els.telConfig.textContent = `top_k=${data.top_k} · min=${data.min_similarity}`;
+      } catch {
+        els.pillOpenAI.innerHTML = '<span class="dot warn"></span>API Offline';
+      }
+    }
+
+    async function loadDocuments() {
+      if (!state.apiKey) {
+        renderDocuments();
+        return;
+      }
+      try {
+        const res = await fetch("/documents", { headers: headers() });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          showBanner(err.detail || `Auth error (${res.status})`, "error");
+          return;
+        }
+        state.documents = await res.json();
+        if (state.documents.length && !state.documents.some(d => d.document_id === state.selectedDocId)) {
+          state.selectedDocId = state.documents[0].document_id;
+        }
+        if (!state.documents.length) state.selectedDocId = null;
+        renderDocuments();
+      } catch (e) {
+        showBanner("Failed to reach backend.", "error");
+      }
+    }
+
+    function renderDocuments() {
+      if (!state.documents.length) {
+        els.docList.innerHTML = '<span style="font-size:12px;color:var(--muted);">No PDFs uploaded yet.</span>';
+        return;
+      }
+      els.docList.innerHTML = state.documents.map(doc => {
+        const active = doc.document_id === state.selectedDocId ? "active" : "";
+        return `
+          <div class="doc-chip ${active}" data-id="${doc.document_id}">
+            <span>${escapeHtml(doc.filename)}</span>
+            <span class="doc-meta">${doc.pages}p · ${doc.chunks}ch</span>
+            <button class="doc-del" data-del="${doc.document_id}" title="Delete PDF" type="button">×</button>
+          </div>
+        `;
+      }).join("");
+
+      els.docList.querySelectorAll(".doc-chip").forEach(chip => {
+        chip.addEventListener("click", (e) => {
+          if (e.target.dataset.del) return;
+          state.selectedDocId = chip.dataset.id;
+          renderDocuments();
+        });
+      });
+
+      els.docList.querySelectorAll(".doc-del").forEach(btn => {
+        btn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const id = btn.dataset.del;
+          const res = await fetch(`/documents/${id}`, { method: "DELETE", headers: headers() });
+          if (res.ok) {
+            showBanner("Document deleted.", "ok");
+            await loadDocuments();
+            await loadStatus();
+          }
+        });
+      });
+    }
+
+    async function uploadPdf(file) {
+      if (!state.apiKey) {
+        showBanner("Enter your APP_API_KEY in the top-right bar first.", "error");
+        return;
+      }
+      const form = new FormData();
+      form.append("file", file);
+      showBanner(`Uploading ${file.name}...`, "ok");
+      try {
+        const res = await fetch("/documents", {
+          method: "POST",
+          headers: headers(),
+          body: form,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showBanner(data.detail || `Upload failed (${res.status})`, "error");
+          return;
+        }
+        state.selectedDocId = data.document_id;
+        showBanner(`Indexed "${data.filename}" (${data.pages} pages, ${data.chunks} chunks).`, "ok");
+        await loadDocuments();
+        await loadStatus();
+      } catch {
+        showBanner("Upload request failed.", "error");
+      }
+    }
+
+    function highlightGraph(route, status) {
+      ["node-start", "node-retrieve", "node-generate", "node-fallback", "node-end"].forEach(id => {
+        document.getElementById(id).classList.remove("active-ok", "active-warn");
+      });
+      const cls = status === "answered" ? "active-ok" : "active-warn";
+      document.getElementById("node-start").classList.add(cls);
+      document.getElementById("node-end").classList.add(cls);
+      (route || []).forEach(node => {
+        const el = document.getElementById(`node-${node}`);
+        if (el) el.classList.add(cls);
+      });
+    }
+
+    function appendMessage(question, data) {
+      if (els.emptyState) els.emptyState.style.display = "none";
+      const group = document.createElement("div");
+      group.className = "msg-group";
+
+      const isOk = data.status === "answered";
+      const sourcesHtml = (data.sources || []).length
+        ? `
+          <div class="sources-wrap">
+            <div class="sources-title">Retrieved Evidence (${data.sources.length})</div>
+            ${data.sources.map(s => `
+              <div class="source-item">
+                <div class="source-head">
+                  <span>Chunk [${s.chunk_id}] · Page ${s.page}</span>
+                  <span>Similarity: ${(s.similarity * 100).toFixed(1)}%</span>
+                </div>
+                <div>${escapeHtml(s.text)}</div>
+              </div>
+            `).join("")}
+          </div>
+        `
+        : "";
+
+      group.innerHTML = `
+        <div class="bubble-user">${escapeHtml(question)}</div>
+        <div class="agent-card ${isOk ? "" : "no-context"}">
+          <div class="card-meta">
+            <span class="badge ${isOk ? "badge-ok" : "badge-warn"}">${escapeHtml(data.status)}</span>
+            ${data.latency_ms != null ? `<span class="badge badge-muted">${data.latency_ms} ms</span>` : ""}
+            ${data.traced ? '<span class="badge badge-trace">LangSmith Traced</span>' : ""}
+          </div>
+          <div class="agent-reply">${escapeHtml(data.answer)}</div>
+          ${sourcesHtml}
+        </div>
+      `;
+      els.chatFeed.appendChild(group);
+      els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+
+      highlightGraph(data.route, data.status);
+      els.telRoute.textContent = (data.route || []).join(" → ") || "—";
+      els.telLatency.textContent = data.latency_ms != null ? `${data.latency_ms} ms` : "—";
+      els.telChunks.textContent = String((data.sources || []).length);
+    }
+
+    async function sendQuestion(question) {
+      if (!state.apiKey) {
+        showBanner("Enter your APP_API_KEY in the top-right bar first.", "error");
+        return;
+      }
+      if (!state.selectedDocId) {
+        showBanner("Upload and select a PDF document first.", "error");
+        return;
+      }
+      els.sendBtn.disabled = true;
+      els.sendBtn.textContent = "Thinking...";
+      try {
+        const res = await fetch("/chat", {
+          method: "POST",
+          headers: headers({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ document_id: state.selectedDocId, question }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showBanner(data.detail || `Chat error (${res.status})`, "error");
+          return;
+        }
+        appendMessage(question, data);
+      } catch {
+        showBanner("Chat request failed.", "error");
+      } finally {
+        els.sendBtn.disabled = false;
+        els.sendBtn.textContent = "Ask";
+      }
+    }
+
+    async function loadRagasReport() {
+      try {
+        const res = await fetch("/eval/latest");
+        const data = await res.json();
+        if (!data.available) {
+          els.ragasSubtitle.textContent = "No Ragas evaluation report saved yet";
+          els.ragasContent.innerHTML = `
+            <div style="font-size:12.5px; color:var(--text-secondary); line-height:1.55; margin-bottom:10px;">
+              Run Ragas against any PDF to measure <strong>Faithfulness</strong>,
+              <strong>Answer Relevancy</strong>, <strong>Context Precision</strong>,
+              and <strong>Context Recall</strong>:
+            </div>
+            <div class="code-box">python -m eval.run_ragas \\
+  --pdf path/to/your.pdf \\
+  --dataset eval/sample_dataset.json</div>
+            <div style="font-size:11.5px; color:var(--muted); margin-top:8px;">
+              The report saves to <code>eval/results/latest.json</code> and appears here when you click Refresh.
+            </div>
+          `;
+          return;
+        }
+
+        const r = data.report;
+        els.ragasSubtitle.textContent = `${r.document.filename} (${r.document.pages}p, ${r.document.chunks}ch) · ${r.config.answer_model}`;
+        const metricsHtml = Object.entries(r.summary || {}).map(([name, val]) => {
+          const pct = typeof val === "number" ? Math.max(0, Math.min(100, val * 100)) : 0;
+          const label = typeof val === "number" ? `${(val * 100).toFixed(1)}%` : "n/a";
+          return `
+            <div class="ragas-row">
+              <div class="ragas-row-head">
+                <span>${escapeHtml(name)}</span>
+                <span>${label}</span>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+            </div>
+          `;
+        }).join("");
+
+        const samplesHtml = (r.samples || []).map((s, idx) => `
+          <div class="sample-card">
+            <strong>Q${idx + 1}: ${escapeHtml(s.question)}</strong>
+            <div style="color:var(--text-secondary);">${escapeHtml(s.answer)}</div>
+            <div style="font-size:11px; color:var(--muted);">
+              Route: ${escapeHtml((s.route || []).join(" → "))} · ${s.latency_ms} ms · Contexts: ${s.contexts_count}
+            </div>
+          </div>
+        `).join("");
+
+        els.ragasContent.innerHTML = `
+          <div class="ragas-bar-wrap">${metricsHtml}</div>
+          <div style="margin-top:14px; display:flex; flex-direction:column; gap:8px;">
+            <div class="sources-title">Evaluated Samples (${(r.samples || []).length})</div>
+            ${samplesHtml}
+          </div>
+        `;
+      } catch {
+        els.ragasContent.innerHTML = '<div style="font-size:12px;color:var(--red);">Could not load evaluation report.</div>';
+      }
+    }
+
+    // Event bindings
+    els.connectBtn.addEventListener("click", async () => {
+      state.apiKey = els.apiKeyInput.value.trim();
+      sessionStorage.setItem("rag_api_key", state.apiKey);
+      showBanner("API key updated. Loading documents...", "ok");
+      await loadDocuments();
+    });
+
+    els.browseBtn.addEventListener("click", () => els.pdfInput.click());
+    els.uploadDrop.addEventListener("click", (e) => {
+      if (e.target !== els.browseBtn) els.pdfInput.click();
+    });
+    els.pdfInput.addEventListener("change", () => {
+      if (els.pdfInput.files[0]) uploadPdf(els.pdfInput.files[0]);
+      els.pdfInput.value = "";
+    });
+    els.uploadDrop.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      els.uploadDrop.classList.add("dragover");
+    });
+    els.uploadDrop.addEventListener("dragleave", () => els.uploadDrop.classList.remove("dragover"));
+    els.uploadDrop.addEventListener("drop", (e) => {
+      e.preventDefault();
+      els.uploadDrop.classList.remove("dragover");
+      if (e.dataTransfer.files[0]) uploadPdf(e.dataTransfer.files[0]);
+    });
+
+    els.chatForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const q = els.questionInput.value.trim();
+      if (!q) return;
+      els.questionInput.value = "";
+      sendQuestion(q);
+    });
+
+    document.querySelectorAll(".quick-chip").forEach(btn => {
+      btn.addEventListener("click", () => {
+        els.questionInput.value = btn.dataset.q;
+        sendQuestion(btn.dataset.q);
+      });
+    });
+
+    els.clearChatBtn.addEventListener("click", () => {
+      els.chatFeed.innerHTML = "";
+      els.chatFeed.appendChild(els.emptyState);
+      els.emptyState.style.display = "block";
+    });
+
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    els.refreshRagasBtn.addEventListener("click", loadRagasReport);
+
+    // Boot
+    loadStatus();
+    loadDocuments();
+    loadRagasReport();
+  </script>
+</body>
+</html>
