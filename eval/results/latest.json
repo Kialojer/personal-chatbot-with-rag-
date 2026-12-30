@@ -1,0 +1,119 @@
+{
+  "generated_at": "2026-12-30T19:17:37.141114+00:00",
+  "document": {
+    "filename": "sample.pdf",
+    "pages": 1,
+    "chunks": 4
+  },
+  "config": {
+    "embedding_model": "text-embedding-3-small",
+    "answer_model": "gpt-4o-mini",
+    "top_k": 4,
+    "min_similarity": 0.25,
+    "langsmith_traced": false
+  },
+  "summary": {
+    "faithfulness": 0.9062,
+    "answer_relevancy": 0.9818,
+    "llm_context_precision_with_reference": 0.8333,
+    "context_recall": 1.0
+  },
+  "samples": [
+    {
+      "question": "What is the main purpose of the Telecom AI architecture described in the document?",
+      "answer": "The main purpose of the Telecom AI architecture described in the document is to enhance customer service, retention, and revenue expansion within telecom operations. It aims to achieve this by integrating an AI solution that interacts with customer data in real time to provide personalized support and upsell opportunities, while ensuring compliance with data privacy regulations [1], [2].",
+      "reference": "The Telecom AI architecture addresses customer support, retention, and revenue expansion (intelligent upsell) by consulting real-time customer profiles (plan, invoice status, interests, marketing consent) and using a LangGraph-orchestrated LLM to resolve issues, escalate critical cases to humans, and suggest personalized upsell offers only when authorized.",
+      "status": "answered",
+      "route": [
+        "retrieve",
+        "generate"
+      ],
+      "latency_ms": 4468.2,
+      "pages": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "contexts_count": 4,
+      "scores": {
+        "faithfulness": 0.625,
+        "answer_relevancy": 1.0,
+        "llm_context_precision_with_reference": 0.8333,
+        "context_recall": 1.0
+      }
+    },
+    {
+      "question": "How does the architecture protect customer privacy and comply with LGPD?",
+      "answer": "The architecture protects customer privacy and complies with LGPD (Lei Geral de Proteção de Dados) by ensuring that no identifiable customer data is sent to external language models (LLMs). It operates entirely on-premise on the company's servers, allowing for complete local processing. Furthermore, it employs a layer of data masking or removal of personally identifiable information (PII) before any data is processed. The system also rigorously validates user consent for marketing purposes and implements a human handoff for critical cases [3]. \n\nAdditionally, the architecture utilizes a read-only access model to the company's CRM/PostgreSQL database, preventing any alterations to the main database while recording summaries of interactions in a separate lightweight database for a configurable period, which helps in avoiding repetitive contacts [4]. The use of UUIDs for maintaining interaction history further supports data protection [2].",
+      "reference": "It ensures total privacy and LGPD compliance by running either an on-premise local LLM or a PII anonymization layer so that no personally identifiable customer data is sent to external LLMs.",
+      "status": "answered",
+      "route": [
+        "retrieve",
+        "generate"
+      ],
+      "latency_ms": 3512.0,
+      "pages": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "contexts_count": 4,
+      "scores": {
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9867,
+        "llm_context_precision_with_reference": 0.8333,
+        "context_recall": 1.0
+      }
+    },
+    {
+      "question": "How does the AI agent handle CRM access, conversation memory, and cooldown periods?",
+      "answer": "The AI agent handles CRM access, conversation memory, and cooldown periods as follows:\n\n1. **CRM Access**: The agent has read-only access to the company's CRM/PostgreSQL database, meaning it can consult information but cannot alter the main database [4].\n  \n2. **Conversation Memory**: The agent saves a summary of interactions (such as problems, purchases or refusals, and customer IDs) in its own lightweight database. This memory is maintained for a configurable period, specifically 30 days in the provided example, which helps avoid repetitive contacts and retains the history using UUIDs [4].\n\n3. **Cooldown Periods**: The cooldown period specified is also 30 days, meaning that after interactions are recorded, there is a structured interval during which further communications might be restrained based on the information stored [4].",
+      "reference": "Access to the company's CRM/PostgreSQL database is strictly read-only without modifying the main database. The agent stores interaction summaries (issues, purchases or refusals, and customer_id) in its own lightweight database with UUID-based history and a configurable 30-day cooldown window to avoid repetitive contacts.",
+      "status": "answered",
+      "route": [
+        "retrieve",
+        "generate"
+      ],
+      "latency_ms": 4060.9,
+      "pages": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "contexts_count": 4,
+      "scores": {
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9404,
+        "llm_context_precision_with_reference": 0.8333,
+        "context_recall": 1.0
+      }
+    },
+    {
+      "question": "What business metrics are tracked to validate the solution before expanding it to the full customer base?",
+      "answer": "The business metrics tracked to validate the solution before expanding it to the full customer base include:\n\n1. Level of satisfaction (CSAT/NPS).\n2. Rate of resolution in customer service.\n3. Volume of upsell and sales generated.\n\nThese metrics are measured during a controlled pilot phase with a sample of customers to assess the performance and results of the solution [2].",
+      "reference": "It tracks customer satisfaction (CSAT/NPS), support resolution rate, and upsell/sales volume generated before gradually expanding the solution.",
+      "status": "answered",
+      "route": [
+        "retrieve",
+        "generate"
+      ],
+      "latency_ms": 2753.5,
+      "pages": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "contexts_count": 4,
+      "scores": {
+        "faithfulness": 1.0,
+        "answer_relevancy": 1.0,
+        "llm_context_precision_with_reference": 0.8333,
+        "context_recall": 1.0
+      }
+    }
+  ]
+}

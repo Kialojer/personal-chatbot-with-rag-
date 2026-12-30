@@ -1,14 +1,18 @@
 [
   {
-    "question": "What is the main objective or topic described in this document?",
-    "reference": "The document describes an AI-assisted customer support architecture and workflow."
+    "question": "What is the main purpose of the Telecom AI architecture described in the document?",
+    "reference": "The Telecom AI architecture addresses customer support, retention, and revenue expansion (intelligent upsell) by consulting real-time customer profiles (plan, invoice status, interests, marketing consent) and using a LangGraph-orchestrated LLM to resolve issues, escalate critical cases to humans, and suggest personalized upsell offers only when authorized."
   },
   {
-    "question": "What key components or architecture layers are mentioned in the document?",
-    "reference": "It outlines the core backend, orchestration, and retrieval or routing components."
+    "question": "How does the architecture protect customer privacy and comply with LGPD?",
+    "reference": "It ensures total privacy and LGPD compliance by running either an on-premise local LLM or a PII anonymization layer so that no personally identifiable customer data is sent to external LLMs."
   },
   {
-    "question": "What safety, governance, or guardrails are highlighted?",
-    "reference": "It highlights grounding, deterministic checks, and privacy or compliance guardrails."
+    "question": "How does the AI agent handle CRM access, conversation memory, and cooldown periods?",
+    "reference": "Access to the company's CRM/PostgreSQL database is strictly read-only without modifying the main database. The agent stores interaction summaries (issues, purchases or refusals, and customer_id) in its own lightweight database with UUID-based history and a configurable 30-day cooldown window to avoid repetitive contacts."
+  },
+  {
+    "question": "What business metrics are tracked to validate the solution before expanding it to the full customer base?",
+    "reference": "It tracks customer satisfaction (CSAT/NPS), support resolution rate, and upsell/sales volume generated before gradually expanding the solution."
   }
 ]
