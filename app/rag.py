@@ -1,7 +1,7 @@
 import math
-from dataclasses import dataclass
+import re
+from collections import Counter
 from io import BytesIO
-from threading import RLock
 from uuid import UUID, uuid4
 
 from opentelemetry import trace
@@ -10,6 +10,7 @@ from pypdf import PdfReader
 from app.config import Settings
 from app.providers import AIProvider, ProviderError
 from app.schemas import DocumentInfo, Source
+from app.store import Chunk, Document, DocumentStore, create_document_store
 
 tracer = trace.get_tracer("document-qa-rag")
 
@@ -19,26 +20,14 @@ MAX_CHARACTERS = 60_000
 MAX_DOCUMENTS = 10
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 150
+RRF_K = 60
+_TOKEN_RE = re.compile(r"[a-zA-Z0-9\u00C0-\u024F\u0600-\u06FF]+")
 
 
 class DocumentError(Exception):
     def __init__(self, detail: str, status_code: int = 422) -> None:
         super().__init__(detail)
         self.status_code = status_code
-
-
-@dataclass(frozen=True)
-class Chunk:
-    chunk_id: int
-    page: int
-    text: str
-    vector: tuple[float, ...]
-
-
-@dataclass(frozen=True)
-class Document:
-    info: DocumentInfo
-    chunks: tuple[Chunk, ...]
 
 
 def extract_chunks(data: bytes) -> tuple[int, list[tuple[int, str]]]:
@@ -85,22 +74,64 @@ def unit_vector(values: list[float], dimensions: int) -> tuple[float, ...]:
     return tuple(value / norm for value in values)
 
 
-class RAGService:
-    """One local workspace, held in memory; not a multi-tenant vector database."""
+def _tokenize(text: str) -> list[str]:
+    return [tok.lower() for tok in _TOKEN_RE.findall(text)]
 
-    def __init__(self, settings: Settings, provider: AIProvider) -> None:
+
+def bm25_scores(
+    query: str, chunks: tuple[Chunk, ...], k1: float = 1.5, b: float = 0.75
+) -> dict[int, float]:
+    """Compute lightweight Okapi BM25 lexical scores for chunks."""
+    q_terms = _tokenize(query)
+    if not q_terms or not chunks:
+        return {}
+    tokenized_docs = [_tokenize(chunk.text) for chunk in chunks]
+    n_docs = len(tokenized_docs)
+    avgdl = sum(len(doc) for doc in tokenized_docs) / max(n_docs, 1)
+
+    df: Counter[str] = Counter()
+    for doc in tokenized_docs:
+        for term in set(doc):
+            df[term] += 1
+
+    scores: dict[int, float] = {}
+    for chunk, doc_tokens in zip(chunks, tokenized_docs):
+        if not doc_tokens:
+            continue
+        tf = Counter(doc_tokens)
+        dl = len(doc_tokens)
+        score = 0.0
+        for term in q_terms:
+            freq = tf.get(term, 0)
+            if freq == 0:
+                continue
+            idf = math.log(1.0 + (n_docs - df[term] + 0.5) / (df[term] + 0.5))
+            denom = freq + k1 * (1.0 - b + b * (dl / max(avgdl, 1.0)))
+            score += idf * ((freq * (k1 + 1.0)) / denom)
+        if score > 0:
+            scores[chunk.chunk_id] = score
+    return scores
+
+
+class RAGService:
+    """Document-scoped Hybrid RAG service (Cosine Vector + BM25 RRF)."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        provider: AIProvider,
+        store: DocumentStore | None = None,
+    ) -> None:
         self.settings = settings
         self.provider = provider
-        self._documents: dict[UUID, Document] = {}
-        self._lock = RLock()
+        self.store = store or create_document_store(settings.database_url.get_secret_value())
 
     def ingest(self, filename: str, data: bytes) -> DocumentInfo:
         filename = filename.replace("\\", "/").rsplit("/", 1)[-1][:255]
         if not filename.lower().endswith(".pdf"):
             raise DocumentError("Only PDF files are accepted.")
-        with self._lock:
-            if len(self._documents) >= MAX_DOCUMENTS:
-                raise DocumentError("Delete a document before uploading another.", 409)
+        if self.store.count() >= MAX_DOCUMENTS:
+            raise DocumentError("Delete a document before uploading another.", 409)
         pages, passages = extract_chunks(data)
         vectors = self.provider.embed([text for _, text in passages])
         if len(vectors) != len(passages):
@@ -110,57 +141,82 @@ class RAGService:
             for index, ((page, text), vector) in enumerate(zip(passages, vectors), start=1)
         )
         info = DocumentInfo(document_id=uuid4(), filename=filename, pages=pages, chunks=len(chunks))
-        with self._lock:
-            if len(self._documents) >= MAX_DOCUMENTS:
-                raise DocumentError("Document capacity reached during upload.", 409)
-            self._documents[info.document_id] = Document(info, chunks)
+        if not self.store.save(Document(info, chunks), MAX_DOCUMENTS):
+            raise DocumentError("Document capacity reached during upload.", 409)
         return info
 
     def documents(self) -> list[DocumentInfo]:
-        with self._lock:
-            return [document.info for document in self._documents.values()]
+        return self.store.list_infos()
 
     def delete(self, document_id: UUID) -> None:
-        with self._lock:
-            if self._documents.pop(document_id, None) is None:
-                raise DocumentError("Document not found.", 404)
+        if not self.store.delete(document_id):
+            raise DocumentError("Document not found.", 404)
 
     def retrieve(
         self, document_id: UUID, question: str, tenant_id: str = "local-workspace"
     ) -> list[Source]:
-        with self._lock:
-            document = self._documents.get(document_id)
-            if document is None:
-                raise DocumentError("Document not found.", 404)
+        document = self.store.get(document_id)
+        if document is None:
+            raise DocumentError("Document not found.", 404)
+        mode = self.settings.retrieval_mode.strip().lower()
         with tracer.start_as_current_span("rag.vector_retrieval") as span:
             span.set_attribute("rag.tenant_id", tenant_id)
             span.set_attribute("rag.document_id", str(document_id))
             span.set_attribute("rag.top_k", self.settings.top_k)
             span.set_attribute("rag.min_similarity", float(self.settings.min_similarity))
+            span.set_attribute("rag.retrieval_mode", mode)
 
             vectors = self.provider.embed([question])
             if len(vectors) != 1:
                 raise ProviderError("Embedding provider returned an unexpected vector count.")
             query = unit_vector(vectors[0], self.settings.embedding_dimensions)
 
-            ranked = []
+            dense_scores: dict[int, float] = {}
             max_score = 0.0
             for chunk in document.chunks:
                 score = sum(a * b for a, b in zip(query, chunk.vector))
                 if score > max_score:
                     max_score = score
                 if score >= self.settings.min_similarity:
-                    ranked.append(
-                        Source(
-                            chunk_id=chunk.chunk_id,
-                            page=chunk.page,
-                            text=chunk.text,
-                            similarity=round(score, 6),
-                        )
+                    dense_scores[chunk.chunk_id] = score
+
+            lexical_scores = bm25_scores(question, document.chunks) if mode == "hybrid" else {}
+            span.set_attribute("rag.bm25_hits", len(lexical_scores))
+
+            # Only fuse lexical rank for chunks that pass the semantic similarity gate
+            # (keeps deterministic no_context guard intact).
+            dense_ranked = sorted(dense_scores.items(), key=lambda item: item[1], reverse=True)
+            dense_rank_map = {cid: rank for rank, (cid, _) in enumerate(dense_ranked, start=1)}
+
+            lexical_ranked = sorted(
+                ((cid, sc) for cid, sc in lexical_scores.items() if cid in dense_scores),
+                key=lambda item: item[1],
+                reverse=True,
+            )
+            lexical_rank_map = {cid: rank for rank, (cid, _) in enumerate(lexical_ranked, start=1)}
+
+            chunk_by_id = {chunk.chunk_id: chunk for chunk in document.chunks}
+            scored_ids: list[tuple[float, float, int]] = []
+            for cid, cosine_val in dense_scores.items():
+                if mode == "hybrid" and cid in lexical_rank_map:
+                    rrf = 1.0 / (RRF_K + dense_rank_map[cid]) + 1.0 / (
+                        RRF_K + lexical_rank_map[cid]
                     )
-            hits = sorted(ranked, key=lambda source: source.similarity, reverse=True)[
-                : self.settings.top_k
+                else:
+                    rrf = 1.0 / (RRF_K + dense_rank_map[cid])
+                scored_ids.append((rrf, cosine_val, cid))
+
+            scored_ids.sort(key=lambda item: (item[0], item[1]), reverse=True)
+            hits = [
+                Source(
+                    chunk_id=chunk_by_id[cid].chunk_id,
+                    page=chunk_by_id[cid].page,
+                    text=chunk_by_id[cid].text,
+                    similarity=round(cosine_val, 6),
+                )
+                for _, cosine_val, cid in scored_ids[: self.settings.top_k]
             ]
+
             span.set_attribute("rag.retrieved_chunks", len(hits))
             span.set_attribute("rag.max_similarity_score", round(float(max_score), 6))
             span.set_attribute("rag.low_similarity_fallback", len(hits) == 0)

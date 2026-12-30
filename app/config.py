@@ -6,6 +6,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", frozen=True)
 
     env: str = "dev"
+    # Optional API key; leave blank for open public demo mode.
     app_api_key: SecretStr = SecretStr("")
     openai_api_key: SecretStr = SecretStr("")
     openai_base_url: str = ""
@@ -14,6 +15,10 @@ class Settings(BaseSettings):
     answer_model: str = "gpt-4o-mini"
     top_k: int = Field(default=4, ge=1, le=10)
     min_similarity: float = Field(default=0.25, ge=-1, le=1)
+    retrieval_mode: str = "hybrid"  # "hybrid" (Cosine + BM25 RRF) or "vector"
+
+    # Optional persistent PostgreSQL storage (e.g. Neon Postgres on Vercel)
+    database_url: SecretStr = SecretStr("")
 
     # LangSmith observability (PII-masked tracer attaches when api_key is set)
     langsmith_api_key: SecretStr = SecretStr("")

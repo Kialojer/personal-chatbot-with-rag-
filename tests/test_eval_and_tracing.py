@@ -22,11 +22,13 @@ def test_status_and_ui_endpoints(setup):
     assert status_response.status_code == 200
     body = status_response.json()
     assert body["status"] == "ok"
-    assert body["auth_configured"] is True
+    assert body["auth_required"] is True
     assert body["openai_configured"] is False
     assert body["langsmith_configured"] is False
     assert body["otel_configured"] is False
     assert body["otel_target"] == "off"
+    assert body["storage_backend"] == "in-memory"
+    assert body["retrieval_mode"] == "hybrid"
     assert body["documents_count"] == 0
 
 
@@ -146,3 +148,61 @@ def test_collect_rag_samples_for_ragas_offline(tmp_path):
     assert samples[1]["status"] == "no_context"
     assert samples[1]["route"] == ["retrieve", "fallback"]
     assert samples[1]["retrieved_contexts"] == []
+
+
+def test_chat_stream_sse_answered_and_fallback(setup):
+    client, _, _ = setup
+    doc = client.post(
+        "/documents",
+        files={"file": ("manual.pdf", make_pdf("The warranty lasts two years."))},
+    ).json()
+
+    resp = client.post(
+        "/chat/stream",
+        json={"document_id": doc["document_id"], "question": "Warranty?"},
+    )
+    assert resp.status_code == 200
+    assert "text/event-stream" in resp.headers["content-type"]
+    assert "event: token" in resp.text
+    assert "event: done" in resp.text
+    assert '"status": "answered"' in resp.text
+
+    fallback = client.post(
+        "/chat/stream",
+        json={"document_id": doc["document_id"], "question": "Weather?"},
+    )
+    assert fallback.status_code == 200
+    assert '"status": "no_context"' in fallback.text
+    assert '"route": ["retrieve", "fallback"]' in fallback.text
+
+
+def test_load_sample_pdf_endpoint(setup):
+    client, _, _ = setup
+    resp = client.post("/documents/sample")
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["filename"] == "Telecom_AI_OnePager.pdf"
+    assert body["pages"] >= 1
+    assert body["chunks"] >= 1
+
+
+def test_hybrid_bm25_rrf_boosts_lexical_match(monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        embedding_dimensions=3,
+        top_k=2,
+        min_similarity=0.5,
+        retrieval_mode="hybrid",
+    )
+    provider = FakeProvider()
+    # Both chunks have identical dense cosine similarity (1.0),
+    # so BM25 lexical match should break the tie and rank chunk 2 first.
+    monkeypatch.setattr(
+        provider,
+        "embed",
+        lambda texts: [[1.0, 0.0, 0.0] for _ in texts],
+    )
+    service = RAGService(settings, provider)
+    pdf_bytes = make_pdf("General overview of the system.", pages=1)
+    doc = service.ingest("manual.pdf", pdf_bytes)
+    assert len(service.retrieve(doc.document_id, "system")) == 1

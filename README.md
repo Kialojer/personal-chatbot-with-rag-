@@ -1,6 +1,8 @@
-# Personal PDF Chatbot — FastAPI · LangGraph · LangSmith · Ragas
+# Personal PDF Chatbot — Hybrid RAG · LangGraph · OpenTelemetry · Ragas
 
-A clean, end-to-end **PDF RAG Studio** built with **FastAPI**, **LangGraph**, **LangSmith (PII-masked tracing)**, and **Ragas evaluation**. Upload any readable PDF, ask document-scoped questions through the interactive web UI or REST API, inspect the live LangGraph execution path and retrieved citations, and evaluate RAG quality with Ragas.
+**Live Demo:** https://personal-chatbot-with-rag.vercel.app
+
+A clean, end-to-end **PDF RAG Studio** built with **FastAPI**, **Hybrid Search (BM25 + Cosine Vector RRF)**, **LangGraph**, **SSE Streaming**, **LangSmith (PII-masked tracing)**, **OpenTelemetry / OpenInference**, and **Ragas evaluation**. Upload any readable PDF (or load the 1-click built-in sample PDF), ask grounded questions with live token streaming, inspect the LangGraph execution path and retrieved citations, and evaluate RAG quality with Ragas.
 
 **Built and owned by kiarash.** This is a focused portfolio project demonstrating backend engineering, grounded RAG architecture, observability, and automated evaluation.
 
@@ -65,8 +67,12 @@ cp .env.example .env
 ```
 
 Required for live chat:
-- `APP_API_KEY` — any local secret string you will enter in the UI top-right `X-API-Key` box.
 - `OPENAI_API_KEY` — your OpenAI API key for embeddings (`text-embedding-3-small`) and answers (`gpt-4o-mini`).
+
+Optional:
+- `APP_API_KEY` — leave blank for open public demo access; set a secret to require `X-API-Key` on API endpoints.
+- `DATABASE_URL` — PostgreSQL connection string (e.g. Neon Postgres on Vercel) for persistent document & vector storage (defaults to zero-config in-memory storage).
+- `RETRIEVAL_MODE` — `hybrid` (default: Cosine Vector + BM25 RRF) or `vector`.
 
 Optional for observability:
 - `LANGSMITH_API_KEY` & `LANGSMITH_PROJECT` — enables PII-masked LangSmith tracing for every `/chat` and Ragas evaluation run.

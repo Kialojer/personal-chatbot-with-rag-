@@ -82,13 +82,13 @@ def test_wrong_key_and_public_health(setup):
     assert client.get("/health").json() == {"status": "ok"}
 
 
-def test_missing_app_key_fails_closed(setup):
+def test_blank_app_key_allows_public_demo_access(setup):
     _, service, _ = setup
-    # Explicitly blank, even if the host environment happens to contain APP_API_KEY.
+    # Blank APP_API_KEY enables zero-friction public demo access.
     settings = Settings(_env_file=None, app_api_key="", openai_api_key="")
     with TestClient(create_app(RAGService(settings, service.provider))) as client:
         assert client.get("/health").status_code == 200
-        assert client.get("/documents").status_code == 503
+        assert client.get("/documents").status_code == 200
 
 
 @pytest.mark.parametrize(

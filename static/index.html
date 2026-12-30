@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Personal PDF Chatbot · RAG, LangGraph &amp; Ragas Studio</title>
+  <title>Personal PDF Chatbot · Hybrid RAG, LangGraph, OTel &amp; Ragas Studio</title>
   <style>
     :root {
       --navy-dark: #0b1628;
@@ -126,40 +126,6 @@
       box-shadow: none;
     }
 
-    .key-box {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: rgba(0, 0, 0, 0.28);
-      border: 1px solid rgba(255, 255, 255, 0.28);
-      border-radius: 10px;
-      padding: 3px 5px 3px 10px;
-    }
-
-    .key-box input {
-      background: transparent;
-      border: none;
-      outline: none;
-      color: #ffffff;
-      font-size: 12px;
-      width: 145px;
-    }
-
-    .key-box input::placeholder { color: #94a3b8; }
-
-    .key-btn {
-      border: none;
-      background: #38bdf8;
-      color: #082036;
-      font-size: 11.5px;
-      font-weight: 800;
-      padding: 5px 11px;
-      border-radius: 7px;
-      cursor: pointer;
-    }
-
-    .key-btn:hover { background: #7dd3fc; }
-
     /* Two-column Workspace */
     .workspace {
       flex: 1;
@@ -236,7 +202,6 @@
       gap: 12px;
       flex-wrap: wrap;
       transition: all 0.15s ease;
-      cursor: pointer;
     }
 
     .upload-drop:hover, .upload-drop.dragover {
@@ -256,6 +221,12 @@
       margin-top: 2px;
     }
 
+    .upload-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
     .btn-primary {
       background: linear-gradient(135deg, var(--navy), var(--accent));
       color: #ffffff;
@@ -270,6 +241,20 @@
 
     .btn-primary:hover { opacity: 0.92; }
     .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-secondary {
+      border: 1.5px solid var(--accent);
+      background: var(--accent-soft);
+      color: var(--navy-dark);
+      padding: 7px 13px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .btn-secondary:hover { background: #bae6fd; }
+    .btn-secondary:disabled { opacity: 0.5; cursor: not-allowed; }
 
     .btn-ghost {
       border: 1.4px solid var(--border-strong);
@@ -367,7 +352,7 @@
     .empty-state {
       margin: auto;
       text-align: center;
-      max-width: 460px;
+      max-width: 470px;
       padding: 24px 20px;
       background: #ffffff;
       border: 1.5px dashed var(--border-strong);
@@ -654,7 +639,7 @@
     }
 
     .metric-value {
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 800;
       color: var(--navy-dark);
       margin-top: 3px;
@@ -723,18 +708,15 @@
       <div class="brand-mark">RAG</div>
       <div class="brand-text">
         <h1>Personal PDF Chatbot Studio</h1>
-        <p>FastAPI · LangGraph · LangSmith (PII-Masked) · Ragas Evaluation</p>
+        <p>FastAPI · Hybrid BM25+Vector RAG · LangGraph · OpenTelemetry · Ragas</p>
       </div>
     </div>
     <div class="top-right">
       <span class="pill" id="pill-openai"><span class="dot off"></span>OpenAI: checking...</span>
       <span class="pill" id="pill-langsmith"><span class="dot off"></span>LangSmith: checking...</span>
       <span class="pill" id="pill-otel"><span class="dot off"></span>OTel: checking...</span>
+      <span class="pill" id="pill-storage">Store: -</span>
       <span class="pill" id="pill-model">Model: -</span>
-      <div class="key-box">
-        <input type="password" id="api-key-input" placeholder="X-API-Key..." />
-        <button class="key-btn" id="connect-btn" type="button">Connect</button>
-      </div>
     </div>
   </header>
 
@@ -744,7 +726,7 @@
       <div class="panel-header">
         <div class="panel-title">
           <span class="step-badge">1</span>
-          PDF Workspace &amp; Grounded Q&amp;A
+          PDF Workspace &amp; Grounded Streaming Q&amp;A
         </div>
         <button class="btn-ghost" id="clear-chat-btn" type="button">Clear Chat</button>
       </div>
@@ -752,10 +734,13 @@
       <div class="doc-section">
         <div class="upload-drop" id="upload-drop">
           <div class="upload-copy">
-            <h3>Upload a PDF document</h3>
-            <p>Readable PDF · up to 10 MB, 20 pages, 60k chars · stored in memory</p>
+            <h3>Upload a PDF or load the built-in sample</h3>
+            <p>Readable PDF · up to 10 MB, 20 pages · Hybrid BM25 + Cosine RRF retrieval</p>
           </div>
-          <button class="btn-primary" id="browse-btn" type="button">Choose PDF</button>
+          <div class="upload-actions">
+            <button class="btn-secondary" id="sample-btn" type="button">Load Sample PDF</button>
+            <button class="btn-primary" id="browse-btn" type="button">Choose PDF</button>
+          </div>
           <input type="file" id="pdf-input" accept=".pdf,application/pdf" hidden />
         </div>
 
@@ -765,10 +750,10 @@
 
       <div class="chat-feed" id="chat-feed">
         <div class="empty-state" id="empty-state">
-          <h3>Upload a PDF and ask grounded questions</h3>
+          <h3>Upload a PDF or click "Load Sample PDF"</h3>
           <p>
-            Every answer is strictly grounded in retrieved chunks with page citations.
-            If no passage meets the cosine similarity threshold, LangGraph routes to the
+            Answers stream live and stay strictly grounded in retrieved passages with page
+            citations. If no passage passes the similarity gate, LangGraph routes to the
             deterministic fallback node instead of hallucinating.
           </p>
         </div>
@@ -801,7 +786,7 @@
           Observability &amp; Quality Studio
         </div>
         <div class="tabs">
-          <button class="tab-btn active" data-tab="graph-pane" type="button">LangGraph &amp; Trace</button>
+          <button class="tab-btn active" data-tab="graph-pane" type="button">LangGraph &amp; OTel</button>
           <button class="tab-btn" data-tab="ragas-pane" type="button">Ragas Eval</button>
         </div>
       </div>
@@ -813,14 +798,14 @@
             <div class="g-node terminal" id="node-start">START</div>
             <div class="g-arrow">↓</div>
             <div class="g-node" id="node-retrieve">
-              retrieve
-              <small>Cosine similarity · Top-K filter</small>
+              retrieve · OTel span
+              <small>Hybrid BM25 + Cosine RRF · Top-K</small>
             </div>
             <div class="g-arrow">↓ Evidence ≥ min_similarity?</div>
             <div class="g-branch">
               <div class="g-node" id="node-generate">
-                generate
-                <small>Grounded OpenAI answer + citations</small>
+                generate (SSE)
+                <small>Grounded streaming answer + citations</small>
               </div>
               <div class="g-node" id="node-fallback">
                 fallback
@@ -845,8 +830,8 @@
               <div class="metric-value" id="tel-chunks">—</div>
             </div>
             <div class="metric-card">
-              <div class="metric-label">Retrieval Config</div>
-              <div class="metric-value" id="tel-config">top_k=-</div>
+              <div class="metric-label">Retrieval Mode</div>
+              <div class="metric-value" id="tel-config">hybrid</div>
             </div>
           </div>
         </div>
@@ -867,19 +852,18 @@
 
   <script>
     const state = {
-      apiKey: sessionStorage.getItem("rag_api_key") || "",
       documents: [],
       selectedDocId: null,
     };
 
     const els = {
-      apiKeyInput: document.getElementById("api-key-input"),
-      connectBtn: document.getElementById("connect-btn"),
       pillOpenAI: document.getElementById("pill-openai"),
       pillLangSmith: document.getElementById("pill-langsmith"),
       pillOtel: document.getElementById("pill-otel"),
+      pillStorage: document.getElementById("pill-storage"),
       pillModel: document.getElementById("pill-model"),
       uploadDrop: document.getElementById("upload-drop"),
+      sampleBtn: document.getElementById("sample-btn"),
       browseBtn: document.getElementById("browse-btn"),
       pdfInput: document.getElementById("pdf-input"),
       banner: document.getElementById("status-banner"),
@@ -899,8 +883,6 @@
       refreshRagasBtn: document.getElementById("refresh-ragas-btn"),
     };
 
-    els.apiKeyInput.value = state.apiKey;
-
     function showBanner(msg, type = "ok") {
       els.banner.textContent = msg;
       els.banner.className = `banner show ${type}`;
@@ -913,12 +895,6 @@
         .replaceAll("<", "&lt;")
         .replaceAll(">", "&gt;")
         .replaceAll('"', "&quot;");
-    }
-
-    function headers(extra = {}) {
-      const h = { ...extra };
-      if (state.apiKey) h["X-API-Key"] = state.apiKey;
-      return h;
     }
 
     async function loadStatus() {
@@ -934,23 +910,20 @@
         els.pillOtel.innerHTML = data.otel_configured
           ? `<span class="dot"></span>OTel: ${escapeHtml(data.otel_target)}`
           : '<span class="dot off"></span>OTel: Off';
+        els.pillStorage.textContent = `Store: ${data.storage_backend}`;
         els.pillModel.textContent = `Model: ${data.answer_model}`;
-        els.telConfig.textContent = `top_k=${data.top_k} · min=${data.min_similarity}`;
+        els.telConfig.textContent = `${data.retrieval_mode} · k=${data.top_k}`;
       } catch {
         els.pillOpenAI.innerHTML = '<span class="dot warn"></span>API Offline';
       }
     }
 
     async function loadDocuments() {
-      if (!state.apiKey) {
-        renderDocuments();
-        return;
-      }
       try {
-        const res = await fetch("/documents", { headers: headers() });
+        const res = await fetch("/documents");
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
-          showBanner(err.detail || `Auth error (${res.status})`, "error");
+          showBanner(err.detail || `Error loading documents (${res.status})`, "error");
           return;
         }
         state.documents = await res.json();
@@ -959,14 +932,14 @@
         }
         if (!state.documents.length) state.selectedDocId = null;
         renderDocuments();
-      } catch (e) {
+      } catch {
         showBanner("Failed to reach backend.", "error");
       }
     }
 
     function renderDocuments() {
       if (!state.documents.length) {
-        els.docList.innerHTML = '<span style="font-size:12px;color:var(--muted);">No PDFs uploaded yet.</span>';
+        els.docList.innerHTML = '<span style="font-size:12px;color:var(--muted);">No PDFs uploaded yet. Click "Load Sample PDF" or upload your own.</span>';
         return;
       }
       els.docList.innerHTML = state.documents.map(doc => {
@@ -992,7 +965,7 @@
         btn.addEventListener("click", async (e) => {
           e.stopPropagation();
           const id = btn.dataset.del;
-          const res = await fetch(`/documents/${id}`, { method: "DELETE", headers: headers() });
+          const res = await fetch(`/documents/${id}`, { method: "DELETE" });
           if (res.ok) {
             showBanner("Document deleted.", "ok");
             await loadDocuments();
@@ -1003,19 +976,11 @@
     }
 
     async function uploadPdf(file) {
-      if (!state.apiKey) {
-        showBanner("Enter your APP_API_KEY in the top-right bar first.", "error");
-        return;
-      }
       const form = new FormData();
       form.append("file", file);
       showBanner(`Uploading ${file.name}...`, "ok");
       try {
-        const res = await fetch("/documents", {
-          method: "POST",
-          headers: headers(),
-          body: form,
-        });
+        const res = await fetch("/documents", { method: "POST", body: form });
         const data = await res.json();
         if (!res.ok) {
           showBanner(data.detail || `Upload failed (${res.status})`, "error");
@@ -1027,6 +992,28 @@
         await loadStatus();
       } catch {
         showBanner("Upload request failed.", "error");
+      }
+    }
+
+    async function loadSamplePdf() {
+      els.sampleBtn.disabled = true;
+      els.sampleBtn.textContent = "Loading...";
+      try {
+        const res = await fetch("/documents/sample", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) {
+          showBanner(data.detail || `Sample load failed (${res.status})`, "error");
+          return;
+        }
+        state.selectedDocId = data.document_id;
+        showBanner(`Loaded sample "${data.filename}" (${data.pages} pages, ${data.chunks} chunks).`, "ok");
+        await loadDocuments();
+        await loadStatus();
+      } catch {
+        showBanner("Failed to load sample PDF.", "error");
+      } finally {
+        els.sampleBtn.disabled = false;
+        els.sampleBtn.textContent = "Load Sample PDF";
       }
     }
 
@@ -1043,73 +1030,109 @@
       });
     }
 
-    function appendMessage(question, data) {
+    function renderSourcesHtml(sources) {
+      if (!sources || !sources.length) return "";
+      return `
+        <div class="sources-wrap">
+          <div class="sources-title">Retrieved Evidence (${sources.length})</div>
+          ${sources.map(s => `
+            <div class="source-item">
+              <div class="source-head">
+                <span>Chunk [${s.chunk_id}] · Page ${s.page}</span>
+                <span>Cosine: ${(s.similarity * 100).toFixed(1)}%</span>
+              </div>
+              <div>${escapeHtml(s.text)}</div>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    async function sendQuestion(question) {
+      if (!state.selectedDocId) {
+        showBanner('Upload a PDF or click "Load Sample PDF" first.', "error");
+        return;
+      }
       if (els.emptyState) els.emptyState.style.display = "none";
+
       const group = document.createElement("div");
       group.className = "msg-group";
-
-      const isOk = data.status === "answered";
-      const sourcesHtml = (data.sources || []).length
-        ? `
-          <div class="sources-wrap">
-            <div class="sources-title">Retrieved Evidence (${data.sources.length})</div>
-            ${data.sources.map(s => `
-              <div class="source-item">
-                <div class="source-head">
-                  <span>Chunk [${s.chunk_id}] · Page ${s.page}</span>
-                  <span>Similarity: ${(s.similarity * 100).toFixed(1)}%</span>
-                </div>
-                <div>${escapeHtml(s.text)}</div>
-              </div>
-            `).join("")}
-          </div>
-        `
-        : "";
-
       group.innerHTML = `
         <div class="bubble-user">${escapeHtml(question)}</div>
-        <div class="agent-card ${isOk ? "" : "no-context"}">
+        <div class="agent-card">
           <div class="card-meta">
-            <span class="badge ${isOk ? "badge-ok" : "badge-warn"}">${escapeHtml(data.status)}</span>
-            ${data.latency_ms != null ? `<span class="badge badge-muted">${data.latency_ms} ms</span>` : ""}
-            ${data.traced ? '<span class="badge badge-trace">LangSmith Traced</span>' : ""}
+            <span class="badge badge-muted">streaming...</span>
           </div>
-          <div class="agent-reply">${escapeHtml(data.answer)}</div>
-          ${sourcesHtml}
+          <div class="agent-reply"></div>
         </div>
       `;
       els.chatFeed.appendChild(group);
       els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
 
-      highlightGraph(data.route, data.status);
-      els.telRoute.textContent = (data.route || []).join(" → ") || "—";
-      els.telLatency.textContent = data.latency_ms != null ? `${data.latency_ms} ms` : "—";
-      els.telChunks.textContent = String((data.sources || []).length);
-    }
+      const card = group.querySelector(".agent-card");
+      const metaEl = group.querySelector(".card-meta");
+      const replyEl = group.querySelector(".agent-reply");
 
-    async function sendQuestion(question) {
-      if (!state.apiKey) {
-        showBanner("Enter your APP_API_KEY in the top-right bar first.", "error");
-        return;
-      }
-      if (!state.selectedDocId) {
-        showBanner("Upload and select a PDF document first.", "error");
-        return;
-      }
       els.sendBtn.disabled = true;
-      els.sendBtn.textContent = "Thinking...";
+      els.sendBtn.textContent = "Streaming...";
+
       try {
-        const res = await fetch("/chat", {
+        const res = await fetch("/chat/stream", {
           method: "POST",
-          headers: headers({ "Content-Type": "application/json" }),
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ document_id: state.selectedDocId, question }),
         });
-        const data = await res.json();
         if (!res.ok) {
-          showBanner(data.detail || `Chat error (${res.status})`, "error");
+          const err = await res.json().catch(() => ({}));
+          group.remove();
+          showBanner(err.detail || `Chat error (${res.status})`, "error");
           return;
         }
-        appendMessage(question, data);
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let eventName = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            if (line.startsWith("event:")) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              const payload = JSON.parse(line.slice(5).trim());
+              if (eventName === "token") {
+                replyEl.textContent += payload.delta || "";
+                els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+              } else if (eventName === "error") {
+                showBanner(payload.detail || "Provider error.", "error");
+                metaEl.innerHTML = '<span class="badge badge-warn">error</span>';
+              } else if (eventName === "done") {
+                const isOk = payload.status === "answered";
+                if (!isOk) card.classList.add("no-context");
+                replyEl.textContent = payload.answer;
+                metaEl.innerHTML = `
+                  <span class="badge ${isOk ? "badge-ok" : "badge-warn"}">${escapeHtml(payload.status)}</span>
+                  ${payload.latency_ms != null ? `<span class="badge badge-muted">${payload.latency_ms} ms</span>` : ""}
+                  ${payload.traced ? '<span class="badge badge-trace">LangSmith Traced</span>' : ""}
+                `;
+                if (payload.sources && payload.sources.length) {
+                  card.insertAdjacentHTML("beforeend", renderSourcesHtml(payload.sources));
+                }
+                highlightGraph(payload.route, payload.status);
+                els.telRoute.textContent = (payload.route || []).join(" → ") || "—";
+                els.telLatency.textContent = payload.latency_ms != null ? `${payload.latency_ms} ms` : "—";
+                els.telChunks.textContent = String((payload.sources || []).length);
+                els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+              }
+            }
+          }
+        }
       } catch {
         showBanner("Chat request failed.", "error");
       } finally {
@@ -1131,7 +1154,7 @@
               and <strong>Context Recall</strong>:
             </div>
             <div class="code-box">python -m eval.run_ragas \\
-  --pdf path/to/your.pdf \\
+  --pdf static/sample.pdf \\
   --dataset eval/sample_dataset.json</div>
             <div style="font-size:11.5px; color:var(--muted); margin-top:8px;">
               The report saves to <code>eval/results/latest.json</code> and appears here when you click Refresh.
@@ -1179,17 +1202,8 @@
     }
 
     // Event bindings
-    els.connectBtn.addEventListener("click", async () => {
-      state.apiKey = els.apiKeyInput.value.trim();
-      sessionStorage.setItem("rag_api_key", state.apiKey);
-      showBanner("API key updated. Loading documents...", "ok");
-      await loadDocuments();
-    });
-
+    els.sampleBtn.addEventListener("click", loadSamplePdf);
     els.browseBtn.addEventListener("click", () => els.pdfInput.click());
-    els.uploadDrop.addEventListener("click", (e) => {
-      if (e.target !== els.browseBtn) els.pdfInput.click();
-    });
     els.pdfInput.addEventListener("change", () => {
       if (els.pdfInput.files[0]) uploadPdf(els.pdfInput.files[0]);
       els.pdfInput.value = "";

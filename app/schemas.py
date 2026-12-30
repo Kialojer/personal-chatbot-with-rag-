@@ -36,12 +36,14 @@ class ChatResponse(BaseModel):
 
 class StatusResponse(BaseModel):
     status: Literal["ok"] = "ok"
-    auth_configured: bool
+    auth_required: bool
     openai_configured: bool
     langsmith_configured: bool
     langsmith_project: str
     otel_configured: bool = False
     otel_target: str = "off"
+    storage_backend: str = "in-memory"
+    retrieval_mode: str = "hybrid"
     embedding_model: str
     answer_model: str
     top_k: int

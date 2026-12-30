@@ -1,15 +1,17 @@
 import json
+from collections.abc import Iterator
 from hmac import compare_digest
 from pathlib import Path
+from time import perf_counter
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.security import APIKeyHeader
 
 from app.config import Settings
-from app.graph import build_graph, invoke_chat_graph
+from app.graph import build_graph, get_langsmith_tracer, invoke_chat_graph
 from app.providers import OpenAIProvider, ProviderError
 from app.rag import MAX_BYTES, DocumentError, RAGService
 from app.schemas import ChatRequest, ChatResponse, DocumentInfo, StatusResponse
@@ -18,7 +20,12 @@ from app.telemetry import resolve_otlp_config, setup_telemetry
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 BASE_DIR = Path(__file__).resolve().parent.parent
 INDEX_FILE = BASE_DIR / "static" / "index.html"
+SAMPLE_PDF_FILE = BASE_DIR / "static" / "sample.pdf"
 LATEST_EVAL_FILE = BASE_DIR / "eval" / "results" / "latest.json"
+
+
+def _sse(event: str, payload: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
 def create_app(service: RAGService | None = None) -> FastAPI:
@@ -26,13 +33,13 @@ def create_app(service: RAGService | None = None) -> FastAPI:
         settings = Settings()
         service = RAGService(settings, OpenAIProvider(settings))
     graph = build_graph(service)
-    app = FastAPI(title="Personal PDF Chatbot", version="0.2.0")
+    app = FastAPI(title="Personal PDF Chatbot", version="0.3.0")
     setup_telemetry(app, service.settings)
 
     def require_key(key: Annotated[str | None, Depends(api_key_header)]) -> None:
-        expected = service.settings.app_api_key.get_secret_value()
+        expected = service.settings.app_api_key.get_secret_value().strip()
         if not expected:
-            raise HTTPException(503, "APP_API_KEY is not configured.")
+            return
         if not key or not compare_digest(key.encode(), expected.encode()):
             raise HTTPException(401, "Invalid API key.")
 
@@ -59,12 +66,14 @@ def create_app(service: RAGService | None = None) -> FastAPI:
         cfg = service.settings
         otlp = resolve_otlp_config(cfg)
         return StatusResponse(
-            auth_configured=bool(cfg.app_api_key.get_secret_value().strip()),
+            auth_required=bool(cfg.app_api_key.get_secret_value().strip()),
             openai_configured=bool(cfg.openai_api_key.get_secret_value().strip()),
             langsmith_configured=bool(cfg.langsmith_api_key.get_secret_value().strip()),
             langsmith_project=cfg.langsmith_project,
             otel_configured=otlp.enabled,
             otel_target=otlp.target,
+            storage_backend=service.store.backend_name,
+            retrieval_mode=cfg.retrieval_mode,
             embedding_model=cfg.embedding_model,
             answer_model=cfg.answer_model,
             top_k=cfg.top_k,
@@ -97,6 +106,18 @@ def create_app(service: RAGService | None = None) -> FastAPI:
         finally:
             file.file.close()
 
+    @app.post(
+        "/documents/sample",
+        response_model=DocumentInfo,
+        status_code=201,
+        dependencies=protected,
+        tags=["documents"],
+    )
+    def load_sample_document() -> DocumentInfo:
+        if not SAMPLE_PDF_FILE.is_file():
+            raise DocumentError("Sample PDF is not bundled.", 404)
+        return service.ingest("Telecom_AI_OnePager.pdf", SAMPLE_PDF_FILE.read_bytes())
+
     @app.get(
         "/documents", response_model=list[DocumentInfo], dependencies=protected, tags=["documents"]
     )
@@ -123,6 +144,60 @@ def create_app(service: RAGService | None = None) -> FastAPI:
             latency_ms=latency_ms,
             traced=traced,
         )
+
+    @app.post("/chat/stream", dependencies=protected, tags=["chat"])
+    def chat_stream(body: ChatRequest) -> StreamingResponse:
+        # Validate document existence and retrieve before opening SSE stream
+        # so 404/503 errors return proper HTTP status codes.
+        started = perf_counter()
+        sources = service.retrieve(body.document_id, body.question)
+        traced = get_langsmith_tracer(service.settings) is not None
+
+        def event_stream() -> Iterator[str]:
+            if not sources:
+                fallback_text = "I could not find relevant evidence in this document."
+                yield _sse("token", {"delta": fallback_text})
+                yield _sse(
+                    "done",
+                    {
+                        "answer": fallback_text,
+                        "status": "no_context",
+                        "sources": [],
+                        "route": ["retrieve", "fallback"],
+                        "latency_ms": round((perf_counter() - started) * 1000, 1),
+                        "traced": traced,
+                    },
+                )
+                return
+
+            chunks: list[str] = []
+            try:
+                stream_fn = getattr(service.provider, "stream_answer", None)
+                if callable(stream_fn):
+                    for delta in stream_fn(body.question, sources):
+                        chunks.append(delta)
+                        yield _sse("token", {"delta": delta})
+                else:
+                    full = service.provider.answer(body.question, sources)
+                    chunks.append(full)
+                    yield _sse("token", {"delta": full})
+            except ProviderError as exc:
+                yield _sse("error", {"detail": str(exc)})
+                return
+
+            yield _sse(
+                "done",
+                {
+                    "answer": "".join(chunks).strip(),
+                    "status": "answered",
+                    "sources": [source.model_dump() for source in sources],
+                    "route": ["retrieve", "generate"],
+                    "latency_ms": round((perf_counter() - started) * 1000, 1),
+                    "traced": traced,
+                },
+            )
+
+        return StreamingResponse(event_stream(), media_type="text/event-stream")
 
     return app
 
