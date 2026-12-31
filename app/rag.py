@@ -316,5 +316,11 @@ class RAGService:
             span.set_attribute("rag.candidates_in", len(candidates))
             span.set_attribute("rag.top_k", limit)
             ranked = rerank_fn(question, candidates, limit)
-            span.set_attribute("rag.candidates_out", len(ranked))
-            return ranked[:limit]
+            filtered = [
+                src
+                for src in ranked
+                if src.rerank_score is None or src.rerank_score >= self.settings.min_rerank_score
+            ]
+            out = filtered[:limit]
+            span.set_attribute("rag.candidates_out", len(out))
+            return out

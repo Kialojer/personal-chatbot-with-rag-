@@ -94,6 +94,9 @@ def build_graph(service: RAGService) -> CompiledStateGraph:
         ranked = service.rerank(state["question"], state["sources"], service.settings.top_k)
         return {"sources": ranked, "route": [*state.get("route", []), "rerank"]}
 
+    def route_after_rerank(state: ChatState) -> Literal["generate", "fallback"]:
+        return "generate" if state.get("sources") else "fallback"
+
     def generate(state: ChatState) -> dict[str, Any]:
         answer = service.provider.answer(state["question"], state["sources"])
         return {
@@ -116,7 +119,7 @@ def build_graph(service: RAGService) -> CompiledStateGraph:
     graph.add_node("fallback", fallback)
     graph.add_edge(START, "retrieve")
     graph.add_conditional_edges("retrieve", route_after_retrieve)
-    graph.add_edge("rerank", "generate")
+    graph.add_conditional_edges("rerank", route_after_rerank)
     graph.add_edge("generate", END)
     graph.add_edge("fallback", END)
     return graph.compile()

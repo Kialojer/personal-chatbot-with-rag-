@@ -181,6 +181,7 @@ def create_app(service: RAGService | None = None) -> FastAPI:
         root_span.set_attribute("rag.retrieval_mode", effective_mode)
         root_span.set_attribute("rag.rerank_enabled", use_rerank)
         root_ctx = trace.set_span_in_context(root_span)
+        rerank_ran = False
         try:
             with trace.use_span(root_span, end_on_exit=False):
                 sources = service.retrieve(
@@ -190,6 +191,7 @@ def create_app(service: RAGService | None = None) -> FastAPI:
                     candidate_k=pool_k,
                 )
                 if sources and use_rerank:
+                    rerank_ran = True
                     sources = service.rerank(body.question, sources, service.settings.top_k)
         except Exception:
             root_span.end()
@@ -201,6 +203,11 @@ def create_app(service: RAGService | None = None) -> FastAPI:
             try:
                 if not sources:
                     fallback_text = "I could not find relevant evidence in this document."
+                    fallback_route = (
+                        ["retrieve", "rerank", "fallback"]
+                        if rerank_ran
+                        else ["retrieve", "fallback"]
+                    )
                     root_span.set_attribute("output.value", fallback_text)
                     root_span.set_attribute("rag.status", "no_context")
                     yield _sse("token", {"delta": fallback_text})
@@ -210,7 +217,7 @@ def create_app(service: RAGService | None = None) -> FastAPI:
                             "answer": fallback_text,
                             "status": "no_context",
                             "sources": [],
-                            "route": ["retrieve", "fallback"],
+                            "route": fallback_route,
                             "latency_ms": round((perf_counter() - started) * 1000, 1),
                             "traced": traced,
                         },

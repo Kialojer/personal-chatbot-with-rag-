@@ -10,7 +10,7 @@ An end-to-end **PDF RAG Studio** built with **FastAPI**, **Structure-Aware Chunk
 
 - **FastAPI Backend:** typed Pydantic contracts, multipart PDF uploads, constant-time `X-API-Key` authentication, explicit HTTP errors, `/status` telemetry, and OpenAPI docs (`/docs`).
 - **Structure-Aware & Fixed Chunking:** paragraph- and sentence-aware chunking (`CHUNKING_MODE=structure|fixed`, `1000` chars with `150` char overlap) that preserves semantic units without splitting mid-sentence.
-- **Hybrid Retrieval + Structured Output Reranker:** combines OpenAI embeddings (`text-embedding-3-small`) with Okapi BM25 via Reciprocal Rank Fusion (RRF), then re-scores the candidate pool (`RERANK_CANDIDATES=8`) down to `TOP_K=4` using OpenAI Structured Outputs (`responses.parse` + Pydantic schema). Both retrieval mode (`hybrid` / `vector`) and reranking can be toggled per request from the UI.
+- **Hybrid Retrieval + Structured Output Reranker:** combines OpenAI embeddings (`text-embedding-3-small`) with Okapi BM25 via Reciprocal Rank Fusion (RRF), re-scores the top `RERANK_CANDIDATES=3` chunks using OpenAI Structured Outputs (`responses.parse` + Pydantic schema), drops low-relevance chunks (`score < 0.4`), and passes at most `TOP_K=2` focused chunks to the LLM.
 - **LangGraph Orchestration:** explicit `ChatState`, `retrieve` → conditional evidence gate → `rerank` → `generate` or deterministic `fallback` (`no_context`), returning the executed node route and latency.
 - **Serverless-Safe Observability:**
   - **LangSmith (PII-Masked):** regex anonymizer masking `<CPF>`, `<EMAIL>`, and `<PHONE>` with synchronous `wait_for_all_tracers()` + `flush()` for Vercel Serverless.

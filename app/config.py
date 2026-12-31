@@ -13,12 +13,13 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = Field(default=256, ge=1, le=3072)
     answer_model: str = "gpt-4o-mini"
-    top_k: int = Field(default=4, ge=1, le=10)
+    top_k: int = Field(default=2, ge=1, le=10)
     min_similarity: float = Field(default=0.25, ge=-1, le=1)
     retrieval_mode: str = "hybrid"
     chunking_mode: str = "structure"
     rerank_enabled: bool = True
-    rerank_candidates: int = Field(default=8, ge=1, le=20)
+    rerank_candidates: int = Field(default=3, ge=1, le=20)
+    min_rerank_score: float = Field(default=0.4, ge=0.0, le=1.0)
 
     # Optional persistent PostgreSQL storage (e.g. Neon Postgres on Vercel)
     database_url: SecretStr = SecretStr("")

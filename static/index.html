@@ -962,7 +962,7 @@
               <div class="g-col">
                 <div class="g-node" id="node-rerank">
                   rerank · Structured Output
-                  <small>Pydantic relevance scoring → Top-K</small>
+                  <small>Top-3 pool · score ≥ 0.4 → Top-2</small>
                 </div>
                 <div class="g-arrow">↓</div>
                 <div class="g-node" id="node-generate">
@@ -1021,7 +1021,7 @@
       selectedDocId: null,
       retrievalMode: "hybrid",
       rerankEnabled: true,
-      topK: 4,
+      topK: 2,
     };
 
     const els = {

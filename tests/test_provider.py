@@ -83,7 +83,10 @@ def test_openai_adapter_over_mock_http():
 
 
 def test_openai_structured_rerank_over_mock_http():
+    sent_bodies = []
+
     def handle(request):
+        sent_bodies.append(json.loads(request.content))
         return httpx.Response(
             200,
             json={
@@ -104,8 +107,9 @@ def test_openai_structured_rerank_over_mock_http():
                                 "text": json.dumps(
                                     {
                                         "items": [
-                                            {"chunk_id": 2, "score": 0.94},
-                                            {"chunk_id": 1, "score": 0.31},
+                                            {"chunk_id": 3, "score": 0.94},
+                                            {"chunk_id": 1, "score": 0.62},
+                                            {"chunk_id": 2, "score": 0.15},
                                         ]
                                     }
                                 ),
@@ -118,9 +122,11 @@ def test_openai_structured_rerank_over_mock_http():
         )
 
     provider = OpenAIProvider(Settings(_env_file=None, openai_api_key=""))
+    long_noise = "Irrelevant filler line. " * 40
     candidates = [
-        Source(chunk_id=1, page=1, text="General intro.", similarity=0.72),
-        Source(chunk_id=2, page=1, text="Warranty lasts two years.", similarity=0.68),
+        Source(chunk_id=1, page=1, text="Covered parts under warranty.", similarity=0.72),
+        Source(chunk_id=2, page=1, text=long_noise, similarity=0.70),
+        Source(chunk_id=3, page=1, text="Warranty lasts two years.", similarity=0.68),
     ]
     with OpenAI(
         api_key="test-only-not-a-real-key",
@@ -130,9 +136,10 @@ def test_openai_structured_rerank_over_mock_http():
         provider.client = client
         ranked = provider.rerank("How long is the warranty?", candidates, top_k=2)
 
-    assert [src.chunk_id for src in ranked] == [2, 1]
+    assert [src.chunk_id for src in ranked] == [3, 1]
     assert ranked[0].rerank_score == 0.94
-    assert ranked[1].rerank_score == 0.31
+    assert ranked[1].rerank_score == 0.62
+    assert " ... " in sent_bodies[0]["input"]
 
 
 def test_openai_error_is_sanitized_and_not_retried():

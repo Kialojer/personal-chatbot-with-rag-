@@ -70,29 +70,39 @@ def test_chat_returns_langgraph_route_and_latency(setup):
     assert fallback["route"] == ["retrieve", "fallback"]
 
 
-def test_rerank_reorders_multi_chunk_candidates_in_graph(monkeypatch):
+def test_rerank_reorders_and_drops_low_score_chunks_in_graph(monkeypatch):
     settings = Settings(
         _env_file=None,
         embedding_dimensions=3,
         top_k=2,
-        rerank_candidates=4,
+        rerank_candidates=3,
+        min_rerank_score=0.4,
         rerank_enabled=True,
     )
     provider = FakeProvider()
     monkeypatch.setattr(provider, "embed", lambda texts: [[1.0, 0.0, 0.0] for _ in texts])
-    provider.rerank = lambda question, candidates, top_k: [
-        c.model_copy(update={"rerank_score": 0.95 if c.page == 2 else 0.2})
-        for c in reversed(candidates)
-    ][:top_k]
+    scores = {3: 0.95, 2: 0.65, 1: 0.15}
+    provider.rerank = lambda question, candidates, top_k: sorted(
+        [c.model_copy(update={"rerank_score": scores[c.page]}) for c in candidates],
+        key=lambda x: x.rerank_score or 0.0,
+        reverse=True,
+    )
 
     service = RAGService(settings, provider)
-    doc = service.ingest("manual.pdf", make_pdf("The warranty lasts two years.", pages=2))
+    doc = service.ingest("manual.pdf", make_pdf("The warranty lasts two years.", pages=3))
     graph = build_graph(service)
     result, _, _ = invoke_chat_graph(graph, settings, doc.document_id, "Warranty?")
 
     assert result["route"] == ["retrieve", "rerank", "generate"]
-    assert [s.page for s in result["sources"]] == [2, 1]
+    assert [s.page for s in result["sources"]] == [3, 2]
     assert result["sources"][0].rerank_score == 0.95
+
+    provider.rerank = lambda question, candidates, top_k: [
+        c.model_copy(update={"rerank_score": 0.1}) for c in candidates
+    ]
+    rejected, _, _ = invoke_chat_graph(graph, settings, doc.document_id, "Unrelated?")
+    assert rejected["status"] == "no_context"
+    assert rejected["route"] == ["retrieve", "rerank", "fallback"]
 
 
 def test_langsmith_pii_anonymizer_masks_sensitive_data():
