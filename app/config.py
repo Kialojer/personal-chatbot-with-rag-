@@ -15,7 +15,10 @@ class Settings(BaseSettings):
     answer_model: str = "gpt-4o-mini"
     top_k: int = Field(default=4, ge=1, le=10)
     min_similarity: float = Field(default=0.25, ge=-1, le=1)
-    retrieval_mode: str = "hybrid"  # "hybrid" (Cosine + BM25 RRF) or "vector"
+    retrieval_mode: str = "hybrid"
+    chunking_mode: str = "structure"
+    rerank_enabled: bool = True
+    rerank_candidates: int = Field(default=8, ge=1, le=20)
 
     # Optional persistent PostgreSQL storage (e.g. Neon Postgres on Vercel)
     database_url: SecretStr = SecretStr("")

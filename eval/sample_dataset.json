@@ -1,18 +1,50 @@
 [
   {
     "question": "What is the main purpose of the Telecom AI architecture described in the document?",
-    "reference": "The Telecom AI architecture addresses customer support, retention, and revenue expansion (intelligent upsell) by consulting real-time customer profiles (plan, invoice status, interests, marketing consent) and using a LangGraph-orchestrated LLM to resolve issues, escalate critical cases to humans, and suggest personalized upsell offers only when authorized."
+    "reference": "The Telecom AI architecture addresses customer support, retention, and revenue expansion (intelligent upsell) by consulting real-time customer profiles and using a LangGraph-orchestrated LLM to resolve issues, escalate critical cases to humans, and suggest personalized upsell offers only when authorized."
+  },
+  {
+    "question": "What academic and professional background does the author bring to this proposal?",
+    "reference": "The author combines a degree in Electrical and Control Engineering, more than 6 years of engineering experience, and an ongoing undergraduate degree in Artificial Intelligence in Brazil."
+  },
+  {
+    "question": "Is the author proposing to sell external software licenses or consulting packages?",
+    "reference": "No. The proposal is not to sell external software or consulting licenses, but to join the internal team as an Applied AI Engineer to build and evolve the solution in-house."
+  },
+  {
+    "question": "Which real-time customer profile fields are queried from PostgreSQL or the CRM?",
+    "reference": "The system queries the customer's current plan, invoice status, interests, and marketing consent (marketing_opt_in) in real time."
   },
   {
     "question": "How does the architecture protect customer privacy and comply with LGPD?",
-    "reference": "It ensures total privacy and LGPD compliance by running either an on-premise local LLM or a PII anonymization layer so that no personally identifiable customer data is sent to external LLMs."
+    "reference": "It ensures privacy and LGPD compliance by running either a 100% local on-premise LLM on company servers or applying a PII masking/anonymization layer so no identifiable customer data is sent to external LLMs, alongside strict marketing_opt_in validation."
+  },
+  {
+    "question": "How are critical customer support issues handled by the conversational agent?",
+    "reference": "Critical support cases trigger a human handoff escalation instead of pushing promotional offers."
   },
   {
     "question": "How does the AI agent handle CRM access, conversation memory, and cooldown periods?",
-    "reference": "Access to the company's CRM/PostgreSQL database is strictly read-only without modifying the main database. The agent stores interaction summaries (issues, purchases or refusals, and customer_id) in its own lightweight database with UUID-based history and a configurable 30-day cooldown window to avoid repetitive contacts."
+    "reference": "Access to the company's main CRM/PostgreSQL database is strictly read-only. The agent saves interaction summaries (issues, purchases or refusals, and customer_id) in its own lightweight database with UUID multi-turn tracking and a configurable 30-day cooldown window to avoid repetitive contacts."
   },
   {
-    "question": "What business metrics are tracked to validate the solution before expanding it to the full customer base?",
-    "reference": "It tracks customer satisfaction (CSAT/NPS), support resolution rate, and upsell/sales volume generated before gradually expanding the solution."
+    "question": "What are the duration and customer sample size of the proposed controlled pilot?",
+    "reference": "The controlled pilot runs for the first 60 to 90 days with a sample base of 1,000 customers."
+  },
+  {
+    "question": "What business metrics are tracked during the pilot before expanding to the full customer base?",
+    "reference": "The pilot measures customer satisfaction (CSAT/NPS), customer service resolution rate, and generated upsell and sales volume."
+  },
+  {
+    "question": "How much time is requested for a live prototype demonstration and with which leadership teams?",
+    "reference": "The author requests a 15-minute meeting with leadership from Operations, Customer Experience (CX), or IT to demonstrate the working prototype."
+  },
+  {
+    "question": "What are the exact monthly subscription prices in USD for the fiber plans listed in the document?",
+    "reference": "The document does not list any monthly subscription prices or fiber plan tariffs."
+  },
+  {
+    "question": "Which cloud GPU instance type is required to fine-tune the model from scratch?",
+    "reference": "The document does not specify any cloud GPU instance types or model fine-tuning hardware."
   }
 ]

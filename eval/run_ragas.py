@@ -1,9 +1,3 @@
-"""Run Ragas evaluation against any PDF using the project's LangGraph RAG pipeline.
-
-Usage:
-    python -m eval.run_ragas --pdf path/to/document.pdf --dataset eval/sample_dataset.json
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -20,9 +14,37 @@ from app.rag import RAGService
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parent / "results" / "latest.json"
 
+PIPELINE_MODES: tuple[tuple[str, str, bool], ...] = (
+    ("vector", "vector", False),
+    ("hybrid", "hybrid", False),
+    ("hybrid_rerank", "hybrid", True),
+)
+
+
+def compute_latency_stats(latencies_ms: list[float]) -> dict[str, float]:
+    clean = sorted(float(v) for v in latencies_ms if math.isfinite(v) and v >= 0)
+    if not clean:
+        return {"count": 0, "mean_ms": 0.0, "p50_ms": 0.0, "p95_ms": 0.0, "p99_ms": 0.0}
+
+    def pct(p: float) -> float:
+        if len(clean) == 1:
+            return round(clean[0], 1)
+        idx = (len(clean) - 1) * p
+        lo = math.floor(idx)
+        hi = math.ceil(idx)
+        val = clean[lo] + (clean[hi] - clean[lo]) * (idx - lo)
+        return round(val, 1)
+
+    return {
+        "count": len(clean),
+        "mean_ms": round(sum(clean) / len(clean), 1),
+        "p50_ms": pct(0.50),
+        "p95_ms": pct(0.95),
+        "p99_ms": pct(0.99),
+    }
+
 
 def load_dataset(dataset_path: Path) -> list[dict[str, str]]:
-    """Load question/reference pairs from a JSON file."""
     raw = json.loads(dataset_path.read_text(encoding="utf-8"))
     if not isinstance(raw, list) or not raw:
         raise ValueError("Dataset must be a non-empty JSON list of {question, reference} objects.")
@@ -41,8 +63,10 @@ def collect_rag_samples(
     dataset: list[dict[str, str]],
     settings: Settings,
     provider: AIProvider,
+    *,
+    retrieval_mode: str | None = None,
+    rerank_enabled: bool | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Ingest a PDF and run every dataset question through the LangGraph pipeline."""
     service = RAGService(settings, provider)
     doc_info = service.ingest(pdf_path.name, pdf_path.read_bytes())
     graph = build_graph(service)
@@ -50,7 +74,12 @@ def collect_rag_samples(
     samples: list[dict[str, Any]] = []
     for item in dataset:
         result, latency_ms, traced = invoke_chat_graph(
-            graph, settings, doc_info.document_id, item["question"]
+            graph,
+            settings,
+            doc_info.document_id,
+            item["question"],
+            retrieval_mode=retrieval_mode,
+            rerank_enabled=rerank_enabled,
         )
         sources = result.get("sources", [])
         samples.append(
@@ -86,7 +115,6 @@ def _clean_score(value: Any) -> float | None:
 
 
 def score_with_ragas(samples: list[dict[str, Any]], settings: Settings) -> dict[str, Any]:
-    """Score collected RAG samples using Ragas metrics and OpenAI judge models."""
     try:
         from langchain_openai import ChatOpenAI, OpenAIEmbeddings
         from ragas import EvaluationDataset, evaluate
@@ -184,27 +212,55 @@ def run_evaluation(
     dataset_path: Path,
     output_path: Path = DEFAULT_OUTPUT,
     settings: Settings | None = None,
+    *,
+    compare_modes: bool = False,
 ) -> dict[str, Any]:
-    """End-to-end Ragas evaluation runner that writes a JSON report for the UI."""
     cfg = settings or Settings()
     dataset = load_dataset(dataset_path)
     provider = OpenAIProvider(cfg)
+
     document_meta, samples = collect_rag_samples(pdf_path, dataset, cfg, provider)
     scored = score_with_ragas(samples, cfg)
+    latency = compute_latency_stats([s["latency_ms"] for s in samples])
 
-    report = {
+    mode_comparison: dict[str, Any] = {}
+    if compare_modes:
+        for label, mode_name, use_rerank in PIPELINE_MODES:
+            _, mode_samples = collect_rag_samples(
+                pdf_path,
+                dataset,
+                cfg,
+                provider,
+                retrieval_mode=mode_name,
+                rerank_enabled=use_rerank,
+            )
+            mode_scored = score_with_ragas(mode_samples, cfg)
+            mode_comparison[label] = {
+                "retrieval_mode": mode_name,
+                "rerank_enabled": use_rerank,
+                "summary": mode_scored["summary"],
+                "latency": compute_latency_stats([s["latency_ms"] for s in mode_samples]),
+            }
+
+    report: dict[str, Any] = {
         "generated_at": datetime.now(UTC).isoformat(),
         "document": document_meta,
         "config": {
             "embedding_model": cfg.embedding_model,
             "answer_model": cfg.answer_model,
+            "retrieval_mode": cfg.retrieval_mode,
+            "chunking_mode": cfg.chunking_mode,
+            "rerank_enabled": cfg.rerank_enabled,
             "top_k": cfg.top_k,
             "min_similarity": cfg.min_similarity,
             "langsmith_traced": bool(cfg.langsmith_api_key.get_secret_value().strip()),
         },
+        "latency": latency,
         "summary": scored["summary"],
         "samples": scored["samples"],
     }
+    if mode_comparison:
+        report["mode_comparison"] = mode_comparison
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -212,7 +268,7 @@ def run_evaluation(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate PDF RAG quality with Ragas.")
+    parser = argparse.ArgumentParser(description="Evaluate PDF RAG quality and latency with Ragas.")
     parser.add_argument("--pdf", type=Path, required=True, help="Path to the PDF document.")
     parser.add_argument(
         "--dataset",
@@ -226,13 +282,28 @@ def main() -> None:
         default=DEFAULT_OUTPUT,
         help="Where to write the JSON evaluation report.",
     )
+    parser.add_argument(
+        "--compare-modes",
+        action="store_true",
+        help="Benchmark vector vs hybrid vs hybrid + structured rerank.",
+    )
     args = parser.parse_args()
 
-    report = run_evaluation(args.pdf, args.dataset, args.output)
-    print("\n=== Ragas Evaluation Summary ===")
+    report = run_evaluation(
+        args.pdf,
+        args.dataset,
+        args.output,
+        compare_modes=args.compare_modes,
+    )
+    lat = report["latency"]
+    print("\n=== Ragas & Latency Summary ===")
     print(
         f"Document: {report['document']['filename']} "
         f"({report['document']['pages']} pages, {report['document']['chunks']} chunks)"
+    )
+    print(
+        f"Latency: P50={lat['p50_ms']}ms · P95={lat['p95_ms']}ms · "
+        f"P99={lat['p99_ms']}ms · Mean={lat['mean_ms']}ms"
     )
     for metric, value in report["summary"].items():
         display = f"{value:.3f}" if isinstance(value, float) else "n/a"

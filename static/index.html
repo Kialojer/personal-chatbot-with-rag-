@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Personal PDF Chatbot · Hybrid RAG, LangGraph, OTel &amp; Ragas Studio</title>
+  <title>Personal PDF Chatbot · Hybrid RAG, Structured Rerank, LangGraph &amp; Ragas Studio</title>
   <style>
     :root {
       --navy-dark: #0b1628;
@@ -42,7 +42,6 @@
       flex-direction: column;
     }
 
-    /* Executive Dark Topbar */
     .topbar {
       background: linear-gradient(95deg, var(--navy-dark) 0%, var(--navy) 65%, #1d406e 100%);
       border-bottom: 2px solid #234c80;
@@ -126,7 +125,6 @@
       box-shadow: none;
     }
 
-    /* Two-column Workspace */
     .workspace {
       flex: 1;
       max-width: 1480px;
@@ -181,7 +179,6 @@
       border-radius: 999px;
     }
 
-    /* Upload + Document Bar */
     .doc-section {
       padding: 14px 18px;
       border-bottom: 1.5px solid var(--border-card);
@@ -336,11 +333,10 @@
     .banner.error { background: var(--red-soft); color: var(--red); border: 1px solid #fca5a5; }
     .banner.ok { background: var(--green-soft); color: var(--green); border: 1px solid #6ee7b7; }
 
-    /* Chat Feed */
     .chat-feed {
       padding: 18px;
-      min-height: 360px;
-      max-height: 490px;
+      min-height: 350px;
+      max-height: 480px;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
@@ -416,6 +412,7 @@
     .badge-ok { background: var(--green-soft); color: var(--green); border: 1px solid #34d399; }
     .badge-warn { background: var(--amber-soft); color: var(--amber); border: 1px solid #fbbf24; }
     .badge-trace { background: var(--purple-soft); color: var(--purple); border: 1px solid #c4b5fd; }
+    .badge-rerank { background: var(--accent-soft); color: var(--navy); border: 1px solid #38bdf8; }
     .badge-muted { background: #f1f5f9; color: var(--muted); border: 1px solid var(--border-card); }
 
     .agent-reply {
@@ -454,6 +451,8 @@
     .source-head {
       display: flex;
       justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
       gap: 8px;
       font-size: 11px;
       font-weight: 700;
@@ -461,14 +460,103 @@
       margin-bottom: 4px;
     }
 
-    /* Composer */
+    .score-tags {
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .score-pill {
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: #e2e8f0;
+      color: var(--text-secondary);
+    }
+
+    .score-pill.rerank {
+      background: var(--purple-soft);
+      color: var(--purple);
+      border: 1px solid #c4b5fd;
+    }
+
     .composer-area {
-      padding: 13px 18px 16px;
+      padding: 12px 18px 16px;
       border-top: 1.5px solid var(--border-card);
       background: #ffffff;
       display: flex;
       flex-direction: column;
       gap: 10px;
+    }
+
+    .pipeline-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 7px 11px;
+      border-radius: 10px;
+      background: var(--surface-tint);
+      border: 1px solid var(--border-card);
+      font-size: 11.5px;
+    }
+
+    .pipeline-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .ctrl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+      color: var(--navy-dark);
+    }
+
+    .seg-group {
+      display: inline-flex;
+      background: #e2e8f0;
+      padding: 2px;
+      border-radius: 7px;
+      gap: 2px;
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+
+    .seg-btn.active {
+      background: var(--navy);
+      color: #ffffff;
+    }
+
+    .toggle-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      font-weight: 700;
+      color: var(--navy-dark);
+      user-select: none;
+    }
+
+    .toggle-check input {
+      accent-color: var(--accent);
+      width: 14px;
+      height: 14px;
+      cursor: pointer;
     }
 
     .quick-chips {
@@ -513,7 +601,6 @@
       box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.14);
     }
 
-    /* Right Panel: Tabs & Visualizer */
     .tabs {
       display: flex;
       gap: 6px;
@@ -549,34 +636,33 @@
     .tab-pane { display: none; flex-direction: column; gap: 16px; }
     .tab-pane.active { display: flex; }
 
-    /* LangGraph Visual Diagram */
     .graph-canvas {
       background: var(--surface-tint);
       border: 1.5px solid var(--border-card);
       border-radius: 12px;
-      padding: 18px 16px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 10px;
+      gap: 9px;
     }
 
     .g-node {
-      padding: 9px 18px;
+      padding: 8px 16px;
       border-radius: 10px;
       border: 1.6px solid var(--border-strong);
       background: #ffffff;
-      font-size: 12.5px;
+      font-size: 12.2px;
       font-weight: 700;
       color: var(--text-secondary);
-      min-width: 190px;
+      min-width: 185px;
       text-align: center;
       transition: all 0.2s ease;
     }
 
     .g-node small {
       display: block;
-      font-size: 10.5px;
+      font-size: 10.3px;
       font-weight: 500;
       color: var(--muted);
       margin-top: 2px;
@@ -585,7 +671,7 @@
     .g-node.terminal {
       border-radius: 999px;
       min-width: 110px;
-      padding: 6px 16px;
+      padding: 5px 16px;
       background: #f1f5f9;
       font-size: 11.5px;
     }
@@ -597,6 +683,13 @@
       box-shadow: 0 0 0 3px rgba(4, 120, 87, 0.15);
     }
 
+    .g-node.active-rerank {
+      border-color: var(--purple);
+      background: var(--purple-soft);
+      color: #4c1d95;
+      box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.15);
+    }
+
     .g-node.active-warn {
       border-color: var(--amber);
       background: var(--amber-soft);
@@ -605,7 +698,7 @@
     }
 
     .g-arrow {
-      font-size: 13px;
+      font-size: 12px;
       color: var(--muted);
       font-weight: 800;
     }
@@ -617,17 +710,39 @@
       width: 100%;
     }
 
+    .g-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .g-col .g-node {
+      width: 100%;
+      min-width: 0;
+    }
+
     .telemetry-grid {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
       gap: 10px;
     }
 
+    .latency-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    @media (max-width: 640px) {
+      .latency-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
     .metric-card {
       background: var(--surface-tint);
       border: 1px solid var(--border-card);
       border-radius: 10px;
-      padding: 11px 13px;
+      padding: 10px 12px;
     }
 
     .metric-label {
@@ -639,13 +754,12 @@
     }
 
     .metric-value {
-      font-size: 15px;
+      font-size: 14.5px;
       font-weight: 800;
       color: var(--navy-dark);
       margin-top: 3px;
     }
 
-    /* Ragas Panel */
     .ragas-bar-wrap {
       display: flex;
       flex-direction: column;
@@ -679,6 +793,30 @@
       background: linear-gradient(90deg, var(--accent), #10b981);
     }
 
+    .cmp-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.5px;
+      background: #ffffff;
+      border: 1px solid var(--border-card);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    .cmp-table th, .cmp-table td {
+      padding: 7px 9px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-soft);
+    }
+
+    .cmp-table th {
+      background: var(--surface-tint);
+      color: var(--navy-dark);
+      font-weight: 800;
+      font-size: 10.5px;
+      text-transform: uppercase;
+    }
+
     .code-box {
       background: #0f172a;
       color: #e2e8f0;
@@ -708,13 +846,14 @@
       <div class="brand-mark">RAG</div>
       <div class="brand-text">
         <h1>Personal PDF Chatbot Studio</h1>
-        <p>FastAPI · Hybrid BM25+Vector RAG · LangGraph · OpenTelemetry · Ragas</p>
+        <p>FastAPI · Structure Chunking · Hybrid BM25+Vector · Structured Output Reranker · Ragas</p>
       </div>
     </div>
     <div class="top-right">
       <span class="pill" id="pill-openai"><span class="dot off"></span>OpenAI: checking...</span>
       <span class="pill" id="pill-langsmith"><span class="dot off"></span>LangSmith: checking...</span>
       <span class="pill" id="pill-otel"><span class="dot off"></span>OTel: checking...</span>
+      <span class="pill" id="pill-chunking">Chunking: structure</span>
       <span class="pill" id="pill-storage">Store: -</span>
       <span class="pill" id="pill-model">Model: -</span>
     </div>
@@ -735,7 +874,7 @@
         <div class="upload-drop" id="upload-drop">
           <div class="upload-copy">
             <h3>Upload a PDF or load the built-in sample</h3>
-            <p>Readable PDF · up to 10 MB, 20 pages · Hybrid BM25 + Cosine RRF retrieval</p>
+            <p>Structure-aware chunking · Hybrid BM25 + Cosine RRF · OpenAI Structured Reranker</p>
           </div>
           <div class="upload-actions">
             <button class="btn-secondary" id="sample-btn" type="button">Load Sample PDF</button>
@@ -752,18 +891,35 @@
         <div class="empty-state" id="empty-state">
           <h3>Upload a PDF or click "Load Sample PDF"</h3>
           <p>
-            Answers stream live and stay strictly grounded in retrieved passages with page
-            citations. If no passage passes the similarity gate, LangGraph routes to the
-            deterministic fallback node instead of hallucinating.
+            Passages are retrieved via Hybrid BM25 + Cosine RRF, optionally re-scored with an
+            OpenAI Structured Output reranker, and streamed with mandatory citations. Low-evidence
+            queries route deterministically to the <code>fallback</code> guard.
           </p>
         </div>
       </div>
 
       <div class="composer-area">
+        <div class="pipeline-bar">
+          <div class="pipeline-controls">
+            <div class="ctrl-group">
+              <span>Retrieval:</span>
+              <div class="seg-group" id="mode-switch">
+                <button class="seg-btn active" data-mode="hybrid" type="button">Hybrid (BM25 + Vector)</button>
+                <button class="seg-btn" data-mode="vector" type="button">Vector Only</button>
+              </div>
+            </div>
+            <label class="toggle-check" title="Re-score top candidate chunks using OpenAI Structured Outputs">
+              <input type="checkbox" id="rerank-toggle" checked />
+              <span>Structured Reranker</span>
+            </label>
+          </div>
+          <span style="color:var(--muted); font-weight:600;" id="pipeline-hint">RRF Pool → Structured Rerank → Top-K</span>
+        </div>
+
         <div class="quick-chips">
-          <button class="quick-chip" type="button" data-q="What is the main topic and goal of this document?">Main topic?</button>
-          <button class="quick-chip" type="button" data-q="Summarize the key architecture components mentioned.">Key architecture?</button>
-          <button class="quick-chip" type="button" data-q="What guardrails, limits, or safety rules are described?">Safety &amp; guardrails?</button>
+          <button class="quick-chip" type="button" data-q="What is the main purpose of the Telecom AI architecture?">Main purpose?</button>
+          <button class="quick-chip" type="button" data-q="How does the system protect privacy and comply with LGPD?">LGPD &amp; privacy?</button>
+          <button class="quick-chip" type="button" data-q="How do CRM access, memory, and the 30-day cooldown work?">CRM &amp; cooldown?</button>
           <button class="quick-chip" type="button" data-q="What is the weather forecast on Mars tomorrow?">Test no-context fallback</button>
         </div>
         <form class="composer-row" id="chat-form">
@@ -787,7 +943,7 @@
         </div>
         <div class="tabs">
           <button class="tab-btn active" data-tab="graph-pane" type="button">LangGraph &amp; OTel</button>
-          <button class="tab-btn" data-tab="ragas-pane" type="button">Ragas Eval</button>
+          <button class="tab-btn" data-tab="ragas-pane" type="button">Ragas &amp; Latency</button>
         </div>
       </div>
 
@@ -799,17 +955,26 @@
             <div class="g-arrow">↓</div>
             <div class="g-node" id="node-retrieve">
               retrieve · OTel span
-              <small>Hybrid BM25 + Cosine RRF · Top-K</small>
+              <small>Hybrid BM25 + Cosine RRF candidate pool</small>
             </div>
             <div class="g-arrow">↓ Evidence ≥ min_similarity?</div>
             <div class="g-branch">
-              <div class="g-node" id="node-generate">
-                generate (SSE)
-                <small>Grounded streaming answer + citations</small>
+              <div class="g-col">
+                <div class="g-node" id="node-rerank">
+                  rerank · Structured Output
+                  <small>Pydantic relevance scoring → Top-K</small>
+                </div>
+                <div class="g-arrow">↓</div>
+                <div class="g-node" id="node-generate">
+                  generate (SSE)
+                  <small>Grounded streaming answer + citations</small>
+                </div>
               </div>
-              <div class="g-node" id="node-fallback">
-                fallback
-                <small>Deterministic no_context guard</small>
+              <div class="g-col" style="justify-content:center;">
+                <div class="g-node" id="node-fallback">
+                  fallback
+                  <small>Deterministic no_context guard</small>
+                </div>
               </div>
             </div>
             <div class="g-arrow">↓</div>
@@ -822,25 +987,25 @@
               <div class="metric-value" id="tel-route">—</div>
             </div>
             <div class="metric-card">
-              <div class="metric-label">Latency</div>
+              <div class="metric-label">End-to-End Latency</div>
               <div class="metric-value" id="tel-latency">—</div>
             </div>
             <div class="metric-card">
-              <div class="metric-label">Retrieved Chunks</div>
+              <div class="metric-label">Final Evidence Chunks</div>
               <div class="metric-value" id="tel-chunks">—</div>
             </div>
             <div class="metric-card">
-              <div class="metric-label">Retrieval Mode</div>
-              <div class="metric-value" id="tel-config">hybrid</div>
+              <div class="metric-label">Active Pipeline</div>
+              <div class="metric-value" id="tel-config">hybrid + rerank</div>
             </div>
           </div>
         </div>
 
-        <!-- Tab 2: Ragas Evaluation -->
+        <!-- Tab 2: Ragas & Latency Evaluation -->
         <div class="tab-pane" id="ragas-pane">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
             <span style="font-size:12.5px; color:var(--text-secondary); font-weight:600;" id="ragas-subtitle">
-              Latest Ragas evaluation report
+              Latest Ragas &amp; Latency benchmark report
             </span>
             <button class="btn-ghost" id="refresh-ragas-btn" type="button">Refresh</button>
           </div>
@@ -854,12 +1019,16 @@
     const state = {
       documents: [],
       selectedDocId: null,
+      retrievalMode: "hybrid",
+      rerankEnabled: true,
+      topK: 4,
     };
 
     const els = {
       pillOpenAI: document.getElementById("pill-openai"),
       pillLangSmith: document.getElementById("pill-langsmith"),
       pillOtel: document.getElementById("pill-otel"),
+      pillChunking: document.getElementById("pill-chunking"),
       pillStorage: document.getElementById("pill-storage"),
       pillModel: document.getElementById("pill-model"),
       uploadDrop: document.getElementById("upload-drop"),
@@ -870,6 +1039,9 @@
       docList: document.getElementById("doc-list"),
       chatFeed: document.getElementById("chat-feed"),
       emptyState: document.getElementById("empty-state"),
+      modeSwitch: document.getElementById("mode-switch"),
+      rerankToggle: document.getElementById("rerank-toggle"),
+      pipelineHint: document.getElementById("pipeline-hint"),
       chatForm: document.getElementById("chat-form"),
       questionInput: document.getElementById("question-input"),
       sendBtn: document.getElementById("send-btn"),
@@ -897,6 +1069,18 @@
         .replaceAll('"', "&quot;");
     }
 
+    function syncPipelineDisplay() {
+      const rerankLabel = state.rerankEnabled ? " + rerank" : "";
+      els.telConfig.textContent = `${state.retrievalMode}${rerankLabel} · k=${state.topK}`;
+      els.pipelineHint.textContent = state.rerankEnabled
+        ? `${state.retrievalMode.toUpperCase()} Pool → Structured Rerank → Top-${state.topK}`
+        : `${state.retrievalMode.toUpperCase()} Direct → Top-${state.topK}`;
+      els.modeSwitch.querySelectorAll(".seg-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.mode === state.retrievalMode);
+      });
+      els.rerankToggle.checked = state.rerankEnabled;
+    }
+
     async function loadStatus() {
       try {
         const res = await fetch("/status");
@@ -910,9 +1094,13 @@
         els.pillOtel.innerHTML = data.otel_configured
           ? `<span class="dot"></span>OTel: ${escapeHtml(data.otel_target)}`
           : '<span class="dot off"></span>OTel: Off';
+        els.pillChunking.textContent = `Chunking: ${data.chunking_mode || "structure"}`;
         els.pillStorage.textContent = `Store: ${data.storage_backend}`;
         els.pillModel.textContent = `Model: ${data.answer_model}`;
-        els.telConfig.textContent = `${data.retrieval_mode} · k=${data.top_k}`;
+        state.retrievalMode = data.retrieval_mode === "vector" ? "vector" : "hybrid";
+        state.rerankEnabled = Boolean(data.rerank_enabled);
+        state.topK = data.top_k || 4;
+        syncPipelineDisplay();
       } catch {
         els.pillOpenAI.innerHTML = '<span class="dot warn"></span>API Offline';
       }
@@ -1018,15 +1206,16 @@
     }
 
     function highlightGraph(route, status) {
-      ["node-start", "node-retrieve", "node-generate", "node-fallback", "node-end"].forEach(id => {
-        document.getElementById(id).classList.remove("active-ok", "active-warn");
+      ["node-start", "node-retrieve", "node-rerank", "node-generate", "node-fallback", "node-end"].forEach(id => {
+        document.getElementById(id).classList.remove("active-ok", "active-warn", "active-rerank");
       });
       const cls = status === "answered" ? "active-ok" : "active-warn";
       document.getElementById("node-start").classList.add(cls);
       document.getElementById("node-end").classList.add(cls);
       (route || []).forEach(node => {
         const el = document.getElementById(`node-${node}`);
-        if (el) el.classList.add(cls);
+        if (!el) return;
+        el.classList.add(node === "rerank" ? "active-rerank" : cls);
       });
     }
 
@@ -1039,7 +1228,10 @@
             <div class="source-item">
               <div class="source-head">
                 <span>Chunk [${s.chunk_id}] · Page ${s.page}</span>
-                <span>Cosine: ${(s.similarity * 100).toFixed(1)}%</span>
+                <span class="score-tags">
+                  ${s.rerank_score != null ? `<span class="score-pill rerank">Rerank: ${(s.rerank_score * 100).toFixed(0)}%</span>` : ""}
+                  <span class="score-pill">Cosine: ${(s.similarity * 100).toFixed(1)}%</span>
+                </span>
               </div>
               <div>${escapeHtml(s.text)}</div>
             </div>
@@ -1076,11 +1268,19 @@
       els.sendBtn.disabled = true;
       els.sendBtn.textContent = "Streaming...";
 
+      const reqMode = state.retrievalMode;
+      const reqRerank = state.rerankEnabled;
+
       try {
         const res = await fetch("/chat/stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ document_id: state.selectedDocId, question }),
+          body: JSON.stringify({
+            document_id: state.selectedDocId,
+            question,
+            retrieval_mode: reqMode,
+            rerank: reqRerank,
+          }),
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
@@ -1114,10 +1314,13 @@
                 metaEl.innerHTML = '<span class="badge badge-warn">error</span>';
               } else if (eventName === "done") {
                 const isOk = payload.status === "answered";
+                const usedRerank = (payload.route || []).includes("rerank");
                 if (!isOk) card.classList.add("no-context");
                 replyEl.textContent = payload.answer;
                 metaEl.innerHTML = `
                   <span class="badge ${isOk ? "badge-ok" : "badge-warn"}">${escapeHtml(payload.status)}</span>
+                  <span class="badge badge-muted">${escapeHtml(reqMode)}</span>
+                  ${usedRerank ? '<span class="badge badge-rerank">Structured Rerank</span>' : ""}
                   ${payload.latency_ms != null ? `<span class="badge badge-muted">${payload.latency_ms} ms</span>` : ""}
                   ${payload.traced ? '<span class="badge badge-trace">LangSmith Traced</span>' : ""}
                 `;
@@ -1149,22 +1352,35 @@
           els.ragasSubtitle.textContent = "No Ragas evaluation report saved yet";
           els.ragasContent.innerHTML = `
             <div style="font-size:12.5px; color:var(--text-secondary); line-height:1.55; margin-bottom:10px;">
-              Run Ragas against any PDF to measure <strong>Faithfulness</strong>,
-              <strong>Answer Relevancy</strong>, <strong>Context Precision</strong>,
-              and <strong>Context Recall</strong>:
+              Run Ragas &amp; Latency benchmarking against any PDF (add <code>--compare-modes</code>
+              to compare Vector vs Hybrid vs Hybrid + Structured Rerank):
             </div>
             <div class="code-box">python -m eval.run_ragas \\
   --pdf static/sample.pdf \\
-  --dataset eval/sample_dataset.json</div>
-            <div style="font-size:11.5px; color:var(--muted); margin-top:8px;">
-              The report saves to <code>eval/results/latest.json</code> and appears here when you click Refresh.
-            </div>
+  --dataset eval/sample_dataset.json \\
+  --compare-modes</div>
           `;
           return;
         }
 
         const r = data.report;
         els.ragasSubtitle.textContent = `${r.document.filename} (${r.document.pages}p, ${r.document.chunks}ch) · ${r.config.answer_model}`;
+
+        let latencyHtml = "";
+        if (r.latency) {
+          latencyHtml = `
+            <div>
+              <div class="sources-title" style="margin-bottom:6px;">Latency Distribution (n=${r.latency.count})</div>
+              <div class="latency-grid">
+                <div class="metric-card"><div class="metric-label">P50</div><div class="metric-value">${r.latency.p50_ms} ms</div></div>
+                <div class="metric-card"><div class="metric-label">P95</div><div class="metric-value">${r.latency.p95_ms} ms</div></div>
+                <div class="metric-card"><div class="metric-label">P99</div><div class="metric-value">${r.latency.p99_ms} ms</div></div>
+                <div class="metric-card"><div class="metric-label">Mean</div><div class="metric-value">${r.latency.mean_ms} ms</div></div>
+              </div>
+            </div>
+          `;
+        }
+
         const metricsHtml = Object.entries(r.summary || {}).map(([name, val]) => {
           const pct = typeof val === "number" ? Math.max(0, Math.min(100, val * 100)) : 0;
           const label = typeof val === "number" ? `${(val * 100).toFixed(1)}%` : "n/a";
@@ -1179,6 +1395,41 @@
           `;
         }).join("");
 
+        let cmpHtml = "";
+        if (r.mode_comparison && Object.keys(r.mode_comparison).length) {
+          const rows = Object.entries(r.mode_comparison).map(([key, item]) => {
+            const s = item.summary || {};
+            const l = item.latency || {};
+            const fmt = v => typeof v === "number" ? `${(v * 100).toFixed(1)}%` : "—";
+            return `
+              <tr>
+                <td><strong>${escapeHtml(key)}</strong></td>
+                <td>${fmt(s.faithfulness)}</td>
+                <td>${fmt(s.llm_context_precision_with_reference)}</td>
+                <td>${fmt(s.context_recall)}</td>
+                <td>${l.p95_ms != null ? `${l.p95_ms} ms` : "—"}</td>
+              </tr>
+            `;
+          }).join("");
+          cmpHtml = `
+            <div style="margin-top:12px;">
+              <div class="sources-title" style="margin-bottom:6px;">Retrieval Strategy Comparison</div>
+              <table class="cmp-table">
+                <thead>
+                  <tr>
+                    <th>Mode</th>
+                    <th>Faithfulness</th>
+                    <th>Ctx Precision</th>
+                    <th>Ctx Recall</th>
+                    <th>P95</th>
+                  </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+          `;
+        }
+
         const samplesHtml = (r.samples || []).map((s, idx) => `
           <div class="sample-card">
             <strong>Q${idx + 1}: ${escapeHtml(s.question)}</strong>
@@ -1190,7 +1441,9 @@
         `).join("");
 
         els.ragasContent.innerHTML = `
-          <div class="ragas-bar-wrap">${metricsHtml}</div>
+          ${latencyHtml}
+          <div class="ragas-bar-wrap" style="margin-top:4px;">${metricsHtml}</div>
+          ${cmpHtml}
           <div style="margin-top:14px; display:flex; flex-direction:column; gap:8px;">
             <div class="sources-title">Evaluated Samples (${(r.samples || []).length})</div>
             ${samplesHtml}
@@ -1202,6 +1455,18 @@
     }
 
     // Event bindings
+    els.modeSwitch.querySelectorAll(".seg-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.retrievalMode = btn.dataset.mode;
+        syncPipelineDisplay();
+      });
+    });
+
+    els.rerankToggle.addEventListener("change", () => {
+      state.rerankEnabled = els.rerankToggle.checked;
+      syncPipelineDisplay();
+    });
+
     els.sampleBtn.addEventListener("click", loadSamplePdf);
     els.browseBtn.addEventListener("click", () => els.pdfInput.click());
     els.pdfInput.addEventListener("change", () => {
@@ -1251,7 +1516,6 @@
 
     els.refreshRagasBtn.addEventListener("click", loadRagasReport);
 
-    // Boot
     loadStatus();
     loadDocuments();
     loadRagasReport();

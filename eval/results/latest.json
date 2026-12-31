@@ -8,9 +8,19 @@
   "config": {
     "embedding_model": "text-embedding-3-small",
     "answer_model": "gpt-4o-mini",
+    "retrieval_mode": "hybrid",
+    "chunking_mode": "structure",
+    "rerank_enabled": false,
     "top_k": 4,
     "min_similarity": 0.25,
     "langsmith_traced": false
+  },
+  "latency": {
+    "count": 4,
+    "mean_ms": 3698.7,
+    "p50_ms": 3786.4,
+    "p95_ms": 4407.1,
+    "p99_ms": 4456.0
   },
   "summary": {
     "faithfulness": 0.9062,

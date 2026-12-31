@@ -4,6 +4,7 @@ from typing import Any, Literal, TypedDict
 from uuid import UUID
 
 from langchain_core.tracers import LangChainTracer
+from langchain_core.tracers.langchain import wait_for_all_tracers
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langsmith import Client
@@ -13,11 +14,9 @@ from app.config import Settings
 from app.rag import RAGService
 from app.schemas import Source
 
-# Keep automatic unmasked tracing disabled so only the PII-masked tracer runs.
 os.environ["LANGSMITH_TRACING"] = "false"
 os.environ["LANGCHAIN_TRACING_V2"] = "false"
 
-# PII masking rules applied before traces leave the process.
 PII_ANONYMIZER = create_anonymizer(
     [
         {"pattern": r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b", "replace": "<CPF>"},
@@ -33,7 +32,6 @@ _LS_CACHE: dict[tuple[str, str], Client] = {}
 
 
 def get_langsmith_tracer(settings: Settings) -> LangChainTracer | None:
-    """Return a PII-masked LangChainTracer when LANGSMITH_API_KEY is configured."""
     api_key = settings.langsmith_api_key.get_secret_value().strip()
     if not api_key:
         return None
@@ -47,9 +45,22 @@ def get_langsmith_tracer(settings: Settings) -> LangChainTracer | None:
     return LangChainTracer(project_name=project, client=client)
 
 
+def flush_langsmith() -> None:
+    if not _LS_CACHE:
+        return
+    try:
+        wait_for_all_tracers()
+        for client in _LS_CACHE.values():
+            client.flush()
+    except Exception:
+        pass
+
+
 class ChatState(TypedDict, total=False):
     document_id: UUID
     question: str
+    retrieval_mode: str | None
+    rerank_enabled: bool
     sources: list[Source]
     answer: str
     status: Literal["answered", "no_context"]
@@ -58,11 +69,30 @@ class ChatState(TypedDict, total=False):
 
 def build_graph(service: RAGService) -> CompiledStateGraph:
     def retrieve(state: ChatState) -> dict[str, Any]:
-        sources = service.retrieve(state["document_id"], state["question"])
+        use_rerank = state.get("rerank_enabled", service.settings.rerank_enabled)
+        pool_k = (
+            max(service.settings.top_k, service.settings.rerank_candidates)
+            if use_rerank
+            else service.settings.top_k
+        )
+        sources = service.retrieve(
+            state["document_id"],
+            state["question"],
+            mode_override=state.get("retrieval_mode"),
+            candidate_k=pool_k,
+        )
         return {"sources": sources, "route": ["retrieve"]}
 
-    def route(state: ChatState) -> Literal["generate", "fallback"]:
-        return "generate" if state.get("sources") else "fallback"
+    def route_after_retrieve(state: ChatState) -> Literal["rerank", "generate", "fallback"]:
+        if not state.get("sources"):
+            return "fallback"
+        if state.get("rerank_enabled", service.settings.rerank_enabled):
+            return "rerank"
+        return "generate"
+
+    def rerank(state: ChatState) -> dict[str, Any]:
+        ranked = service.rerank(state["question"], state["sources"], service.settings.top_k)
+        return {"sources": ranked, "route": [*state.get("route", []), "rerank"]}
 
     def generate(state: ChatState) -> dict[str, Any]:
         answer = service.provider.answer(state["question"], state["sources"])
@@ -81,10 +111,12 @@ def build_graph(service: RAGService) -> CompiledStateGraph:
 
     graph = StateGraph(ChatState)
     graph.add_node("retrieve", retrieve)
+    graph.add_node("rerank", rerank)
     graph.add_node("generate", generate)
     graph.add_node("fallback", fallback)
     graph.add_edge(START, "retrieve")
-    graph.add_conditional_edges("retrieve", route)
+    graph.add_conditional_edges("retrieve", route_after_retrieve)
+    graph.add_edge("rerank", "generate")
     graph.add_edge("generate", END)
     graph.add_edge("fallback", END)
     return graph.compile()
@@ -95,8 +127,12 @@ def invoke_chat_graph(
     settings: Settings,
     document_id: UUID,
     question: str,
+    *,
+    retrieval_mode: str | None = None,
+    rerank_enabled: bool | None = None,
 ) -> tuple[dict[str, Any], float, bool]:
-    """Run the RAG LangGraph with optional PII-masked LangSmith tracing."""
+    use_rerank = settings.rerank_enabled if rerank_enabled is None else rerank_enabled
+    effective_mode = retrieval_mode or settings.retrieval_mode
     tracer = get_langsmith_tracer(settings)
     config: dict[str, Any] = {
         "run_name": "pdf-rag-chat",
@@ -105,6 +141,8 @@ def invoke_chat_graph(
             "document_id": str(document_id),
             "embedding_model": settings.embedding_model,
             "answer_model": settings.answer_model,
+            "retrieval_mode": effective_mode,
+            "rerank_enabled": use_rerank,
             "top_k": settings.top_k,
             "min_similarity": settings.min_similarity,
         },
@@ -115,9 +153,18 @@ def invoke_chat_graph(
         traced = True
 
     started = perf_counter()
-    result = graph.invoke(
-        {"document_id": document_id, "question": question},
-        config=config,
-    )
+    try:
+        result = graph.invoke(
+            {
+                "document_id": document_id,
+                "question": question,
+                "retrieval_mode": effective_mode,
+                "rerank_enabled": use_rerank,
+            },
+            config=config,
+        )
+    finally:
+        if traced:
+            flush_langsmith()
     latency_ms = round((perf_counter() - started) * 1000, 1)
     return result, latency_ms, traced

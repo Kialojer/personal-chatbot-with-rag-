@@ -121,6 +121,17 @@ def test_chunk_overlap_and_page_metadata():
     assert chunks[0][1][-CHUNK_OVERLAP:] == chunks[1][1][:CHUNK_OVERLAP]
 
 
+def test_structure_chunking_preserves_sentence_boundaries():
+    s1 = "Alpha sentence stays intact. " * 20
+    s2 = "Beta paragraph explains retrieval details. " * 20
+    raw_pdf = make_pdf(f"{s1.strip()} {s2.strip()}", pages=1)
+    _, struct_chunks = extract_chunks(raw_pdf, mode="structure")
+    _, fixed_chunks = extract_chunks(raw_pdf, mode="fixed")
+    assert len(struct_chunks) >= 2
+    assert len(fixed_chunks) >= 2
+    assert struct_chunks[0][1].endswith(".")
+
+
 @pytest.mark.parametrize("question", ["", "   ", "A" * 2001])
 def test_invalid_questions_are_rejected_before_embeddings(setup, question):
     client, _, provider = setup

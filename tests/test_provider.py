@@ -82,6 +82,59 @@ def test_openai_adapter_over_mock_http():
     assert "[1] (page 1)\nTwo years." in requests[1][1]["input"]
 
 
+def test_openai_structured_rerank_over_mock_http():
+    def handle(request):
+        return httpx.Response(
+            200,
+            json={
+                "id": "resp_rerank",
+                "object": "response",
+                "created_at": 0,
+                "model": "gpt-4o-mini",
+                "status": "completed",
+                "output": [
+                    {
+                        "id": "msg_rerank",
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": json.dumps(
+                                    {
+                                        "items": [
+                                            {"chunk_id": 2, "score": 0.94},
+                                            {"chunk_id": 1, "score": 0.31},
+                                        ]
+                                    }
+                                ),
+                                "annotations": [],
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+
+    provider = OpenAIProvider(Settings(_env_file=None, openai_api_key=""))
+    candidates = [
+        Source(chunk_id=1, page=1, text="General intro.", similarity=0.72),
+        Source(chunk_id=2, page=1, text="Warranty lasts two years.", similarity=0.68),
+    ]
+    with OpenAI(
+        api_key="test-only-not-a-real-key",
+        max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(handle)),
+    ) as client:
+        provider.client = client
+        ranked = provider.rerank("How long is the warranty?", candidates, top_k=2)
+
+    assert [src.chunk_id for src in ranked] == [2, 1]
+    assert ranked[0].rerank_score == 0.94
+    assert ranked[1].rerank_score == 0.31
+
+
 def test_openai_error_is_sanitized_and_not_retried():
     calls = []
 

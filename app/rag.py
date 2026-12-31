@@ -22,6 +22,8 @@ CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 150
 RRF_K = 60
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9\u00C0-\u024F\u0600-\u06FF]+")
+_PARA_SPLIT_RE = re.compile(r"\n\s*\n+")
+_SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 
 class DocumentError(Exception):
@@ -30,11 +32,79 @@ class DocumentError(Exception):
         self.status_code = status_code
 
 
-def extract_chunks(data: bytes) -> tuple[int, list[tuple[int, str]]]:
+def _fixed_window_chunks(text: str) -> list[str]:
+    out: list[str] = []
+    start = 0
+    while start < len(text):
+        end = min(start + CHUNK_SIZE, len(text))
+        out.append(text[start:end])
+        if end == len(text):
+            break
+        start = end - CHUNK_OVERLAP
+    return out
+
+
+def _structure_chunks(raw_text: str) -> list[str]:
+    paragraphs = [
+        " ".join(block.split())
+        for block in _PARA_SPLIT_RE.split(raw_text.replace("\r\n", "\n"))
+        if block.strip()
+    ]
+    units: list[str] = []
+    for para in paragraphs:
+        if len(para) <= CHUNK_SIZE:
+            units.append(para)
+            continue
+        for sent in _SENT_SPLIT_RE.split(para):
+            sent = sent.strip()
+            if not sent:
+                continue
+            if len(sent) <= CHUNK_SIZE:
+                units.append(sent)
+            else:
+                units.extend(_fixed_window_chunks(sent))
+
+    if not units:
+        return []
+
+    chunks: list[str] = []
+    current: list[str] = []
+    current_len = 0
+
+    for unit in units:
+        added_len = len(unit) if not current else current_len + 1 + len(unit)
+        if current and added_len > CHUNK_SIZE:
+            chunks.append(" ".join(current))
+            carry: list[str] = []
+            carry_len = 0
+            for prev in reversed(current):
+                next_len = len(prev) if not carry else carry_len + 1 + len(prev)
+                if next_len > CHUNK_OVERLAP:
+                    break
+                carry.insert(0, prev)
+                carry_len = next_len
+            current = carry
+            current_len = carry_len
+
+        if current and current_len + 1 + len(unit) > CHUNK_SIZE:
+            chunks.append(" ".join(current))
+            current = []
+            current_len = 0
+
+        current.append(unit)
+        current_len = len(unit) if len(current) == 1 else current_len + 1 + len(unit)
+
+    if current:
+        chunks.append(" ".join(current))
+    return chunks
+
+
+def extract_chunks(data: bytes, mode: str = "structure") -> tuple[int, list[tuple[int, str]]]:
     if len(data) > MAX_BYTES:
         raise DocumentError("PDF exceeds 10 MB.", 413)
     if not data.startswith(b"%PDF-"):
         raise DocumentError("Upload a valid PDF.")
+    chunk_mode = mode.strip().lower()
     try:
         reader = PdfReader(BytesIO(data), strict=True)
         if reader.is_encrypted:
@@ -45,17 +115,20 @@ def extract_chunks(data: bytes) -> tuple[int, list[tuple[int, str]]]:
         chunks: list[tuple[int, str]] = []
         characters = 0
         for number, page in enumerate(reader.pages, start=1):
-            text = " ".join((page.extract_text() or "").split())
-            characters += len(text)
+            raw = page.extract_text() or ""
+            normalized = " ".join(raw.split())
+            characters += len(normalized)
             if characters > MAX_CHARACTERS:
                 raise DocumentError("PDF exceeds 60,000 extracted characters.")
-            start = 0
-            while start < len(text):
-                end = min(start + CHUNK_SIZE, len(text))
-                chunks.append((number, text[start:end]))
-                if end == len(text):
-                    break
-                start = end - CHUNK_OVERLAP
+            if not normalized:
+                continue
+            page_chunks = (
+                _fixed_window_chunks(normalized)
+                if chunk_mode == "fixed"
+                else _structure_chunks(raw)
+            )
+            for piece in page_chunks:
+                chunks.append((number, piece))
     except DocumentError:
         raise
     except Exception as exc:
@@ -81,7 +154,6 @@ def _tokenize(text: str) -> list[str]:
 def bm25_scores(
     query: str, chunks: tuple[Chunk, ...], k1: float = 1.5, b: float = 0.75
 ) -> dict[int, float]:
-    """Compute lightweight Okapi BM25 lexical scores for chunks."""
     q_terms = _tokenize(query)
     if not q_terms or not chunks:
         return {}
@@ -114,8 +186,6 @@ def bm25_scores(
 
 
 class RAGService:
-    """Document-scoped Hybrid RAG service (Cosine Vector + BM25 RRF)."""
-
     def __init__(
         self,
         settings: Settings,
@@ -132,7 +202,7 @@ class RAGService:
             raise DocumentError("Only PDF files are accepted.")
         if self.store.count() >= MAX_DOCUMENTS:
             raise DocumentError("Delete a document before uploading another.", 409)
-        pages, passages = extract_chunks(data)
+        pages, passages = extract_chunks(data, mode=self.settings.chunking_mode)
         vectors = self.provider.embed([text for _, text in passages])
         if len(vectors) != len(passages):
             raise ProviderError("Embedding provider returned an unexpected vector count.")
@@ -153,16 +223,26 @@ class RAGService:
             raise DocumentError("Document not found.", 404)
 
     def retrieve(
-        self, document_id: UUID, question: str, tenant_id: str = "local-workspace"
+        self,
+        document_id: UUID,
+        question: str,
+        tenant_id: str = "local-workspace",
+        *,
+        mode_override: str | None = None,
+        candidate_k: int | None = None,
     ) -> list[Source]:
         document = self.store.get(document_id)
         if document is None:
             raise DocumentError("Document not found.", 404)
-        mode = self.settings.retrieval_mode.strip().lower()
+        mode = (mode_override or self.settings.retrieval_mode).strip().lower()
+        limit = candidate_k or self.settings.top_k
         with tracer.start_as_current_span("rag.vector_retrieval") as span:
+            span.set_attribute("langfuse.observation.type", "retriever")
+            span.set_attribute("openinference.span.kind", "RETRIEVER")
+            span.set_attribute("input.value", question)
             span.set_attribute("rag.tenant_id", tenant_id)
             span.set_attribute("rag.document_id", str(document_id))
-            span.set_attribute("rag.top_k", self.settings.top_k)
+            span.set_attribute("rag.top_k", limit)
             span.set_attribute("rag.min_similarity", float(self.settings.min_similarity))
             span.set_attribute("rag.retrieval_mode", mode)
 
@@ -183,8 +263,6 @@ class RAGService:
             lexical_scores = bm25_scores(question, document.chunks) if mode == "hybrid" else {}
             span.set_attribute("rag.bm25_hits", len(lexical_scores))
 
-            # Only fuse lexical rank for chunks that pass the semantic similarity gate
-            # (keeps deterministic no_context guard intact).
             dense_ranked = sorted(dense_scores.items(), key=lambda item: item[1], reverse=True)
             dense_rank_map = {cid: rank for rank, (cid, _) in enumerate(dense_ranked, start=1)}
 
@@ -214,10 +292,29 @@ class RAGService:
                     text=chunk_by_id[cid].text,
                     similarity=round(cosine_val, 6),
                 )
-                for _, cosine_val, cid in scored_ids[: self.settings.top_k]
+                for _, cosine_val, cid in scored_ids[:limit]
             ]
 
             span.set_attribute("rag.retrieved_chunks", len(hits))
             span.set_attribute("rag.max_similarity_score", round(float(max_score), 6))
             span.set_attribute("rag.low_similarity_fallback", len(hits) == 0)
             return hits
+
+    def rerank(
+        self, question: str, candidates: list[Source], top_k: int | None = None
+    ) -> list[Source]:
+        limit = top_k or self.settings.top_k
+        if len(candidates) <= 1:
+            return candidates[:limit]
+        rerank_fn = getattr(self.provider, "rerank", None)
+        if not callable(rerank_fn):
+            return candidates[:limit]
+        with tracer.start_as_current_span("rag.rerank") as span:
+            span.set_attribute("langfuse.observation.type", "reranker")
+            span.set_attribute("openinference.span.kind", "RERANKER")
+            span.set_attribute("input.value", question)
+            span.set_attribute("rag.candidates_in", len(candidates))
+            span.set_attribute("rag.top_k", limit)
+            ranked = rerank_fn(question, candidates, limit)
+            span.set_attribute("rag.candidates_out", len(ranked))
+            return ranked[:limit]

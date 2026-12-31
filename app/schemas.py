@@ -16,6 +16,8 @@ class ChatRequest(BaseModel):
 
     document_id: UUID
     question: str = Field(min_length=1, max_length=2000)
+    retrieval_mode: Literal["hybrid", "vector"] | None = None
+    rerank: bool | None = None
 
 
 class Source(BaseModel):
@@ -23,6 +25,7 @@ class Source(BaseModel):
     page: int
     text: str
     similarity: float
+    rerank_score: float | None = None
 
 
 class ChatResponse(BaseModel):
@@ -44,6 +47,8 @@ class StatusResponse(BaseModel):
     otel_target: str = "off"
     storage_backend: str = "in-memory"
     retrieval_mode: str = "hybrid"
+    chunking_mode: str = "structure"
+    rerank_enabled: bool = True
     embedding_model: str
     answer_model: str
     top_k: int

@@ -12,7 +12,7 @@ from fastapi.security import APIKeyHeader
 from opentelemetry import trace
 
 from app.config import Settings
-from app.graph import build_graph, get_langsmith_tracer, invoke_chat_graph
+from app.graph import build_graph, flush_langsmith, get_langsmith_tracer, invoke_chat_graph
 from app.providers import OpenAIProvider, ProviderError
 from app.rag import MAX_BYTES, DocumentError, RAGService
 from app.schemas import ChatRequest, ChatResponse, DocumentInfo, StatusResponse
@@ -34,7 +34,7 @@ def create_app(service: RAGService | None = None) -> FastAPI:
         settings = Settings()
         service = RAGService(settings, OpenAIProvider(settings))
     graph = build_graph(service)
-    app = FastAPI(title="Personal PDF Chatbot", version="0.3.0")
+    app = FastAPI(title="Personal PDF Chatbot", version="0.4.0")
     setup_telemetry(app, service.settings)
 
     def require_key(key: Annotated[str | None, Depends(api_key_header)]) -> None:
@@ -75,6 +75,8 @@ def create_app(service: RAGService | None = None) -> FastAPI:
             otel_target=otlp.target,
             storage_backend=service.store.backend_name,
             retrieval_mode=cfg.retrieval_mode,
+            chunking_mode=cfg.chunking_mode,
+            rerank_enabled=cfg.rerank_enabled,
             embedding_model=cfg.embedding_model,
             answer_model=cfg.answer_model,
             top_k=cfg.top_k,
@@ -140,7 +142,12 @@ def create_app(service: RAGService | None = None) -> FastAPI:
             span.set_attribute("input.value", body.question)
             span.set_attribute("rag.document_id", str(body.document_id))
             result, latency_ms, traced = invoke_chat_graph(
-                graph, service.settings, body.document_id, body.question
+                graph,
+                service.settings,
+                body.document_id,
+                body.question,
+                retrieval_mode=body.retrieval_mode,
+                rerank_enabled=body.rerank,
             )
             span.set_attribute("output.value", result["answer"])
             span.set_attribute("rag.status", result["status"])
@@ -157,18 +164,33 @@ def create_app(service: RAGService | None = None) -> FastAPI:
 
     @app.post("/chat/stream", dependencies=protected, tags=["chat"])
     def chat_stream(body: ChatRequest) -> StreamingResponse:
-        # Validate document existence and retrieve before opening SSE stream
-        # so 404/503 errors return proper HTTP status codes.
         tracer = trace.get_tracer(TRACER_NAME)
         started = perf_counter()
+        use_rerank = service.settings.rerank_enabled if body.rerank is None else body.rerank
+        effective_mode = body.retrieval_mode or service.settings.retrieval_mode
+        pool_k = (
+            max(service.settings.top_k, service.settings.rerank_candidates)
+            if use_rerank
+            else service.settings.top_k
+        )
+
         root_span = tracer.start_span("pdf-rag-chat-stream")
         root_span.set_attribute("langfuse.trace.name", "pdf-rag-chat-stream")
         root_span.set_attribute("input.value", body.question)
         root_span.set_attribute("rag.document_id", str(body.document_id))
+        root_span.set_attribute("rag.retrieval_mode", effective_mode)
+        root_span.set_attribute("rag.rerank_enabled", use_rerank)
         root_ctx = trace.set_span_in_context(root_span)
         try:
             with trace.use_span(root_span, end_on_exit=False):
-                sources = service.retrieve(body.document_id, body.question)
+                sources = service.retrieve(
+                    body.document_id,
+                    body.question,
+                    mode_override=effective_mode,
+                    candidate_k=pool_k,
+                )
+                if sources and use_rerank:
+                    sources = service.rerank(body.question, sources, service.settings.top_k)
         except Exception:
             root_span.end()
             flush_telemetry()
@@ -196,31 +218,37 @@ def create_app(service: RAGService | None = None) -> FastAPI:
                     return
 
                 chunks: list[str] = []
-                with tracer.start_as_current_span(
-                    "rag.llm_generation", context=root_ctx
-                ) as gen_span:
-                    gen_span.set_attribute("gen_ai.system", "openai")
-                    gen_span.set_attribute("gen_ai.request.model", service.settings.answer_model)
-                    gen_span.set_attribute("input.value", body.question)
-                    try:
-                        stream_fn = getattr(service.provider, "stream_answer", None)
-                        if callable(stream_fn):
-                            for delta in stream_fn(body.question, sources):
-                                chunks.append(delta)
-                                yield _sse("token", {"delta": delta})
-                        else:
-                            full = service.provider.answer(body.question, sources)
-                            chunks.append(full)
-                            yield _sse("token", {"delta": full})
-                    except ProviderError as exc:
-                        gen_span.set_attribute("error", True)
-                        gen_span.set_attribute("error.message", str(exc))
-                        yield _sse("error", {"detail": str(exc)})
-                        return
+                gen_span = tracer.start_span("rag.llm_generation", context=root_ctx)
+                gen_span.set_attribute("langfuse.observation.type", "generation")
+                gen_span.set_attribute("openinference.span.kind", "LLM")
+                gen_span.set_attribute("gen_ai.system", "openai")
+                gen_span.set_attribute("gen_ai.request.model", service.settings.answer_model)
+                gen_span.set_attribute("input.value", body.question)
+                try:
+                    stream_fn = getattr(service.provider, "stream_answer", None)
+                    if callable(stream_fn):
+                        for delta in stream_fn(body.question, sources):
+                            chunks.append(delta)
+                            yield _sse("token", {"delta": delta})
+                    else:
+                        full = service.provider.answer(body.question, sources)
+                        chunks.append(full)
+                        yield _sse("token", {"delta": full})
+                except ProviderError as exc:
+                    gen_span.set_attribute("error", True)
+                    gen_span.set_attribute("error.message", str(exc))
+                    yield _sse("error", {"detail": str(exc)})
+                    return
+                finally:
                     full_answer = "".join(chunks).strip()
-                    gen_span.set_attribute("output.value", full_answer)
+                    if full_answer:
+                        gen_span.set_attribute("output.value", full_answer)
+                    gen_span.end()
 
                 latency_ms = round((perf_counter() - started) * 1000, 1)
+                route = (
+                    ["retrieve", "rerank", "generate"] if use_rerank else ["retrieve", "generate"]
+                )
                 root_span.set_attribute("output.value", full_answer)
                 root_span.set_attribute("rag.status", "answered")
                 root_span.set_attribute("rag.latency_ms", latency_ms)
@@ -230,7 +258,7 @@ def create_app(service: RAGService | None = None) -> FastAPI:
                         "answer": full_answer,
                         "status": "answered",
                         "sources": [source.model_dump() for source in sources],
-                        "route": ["retrieve", "generate"],
+                        "route": route,
                         "latency_ms": latency_ms,
                         "traced": traced,
                     },
@@ -238,6 +266,8 @@ def create_app(service: RAGService | None = None) -> FastAPI:
             finally:
                 root_span.end()
                 flush_telemetry()
+                if traced:
+                    flush_langsmith()
 
         return StreamingResponse(event_stream(), media_type="text/event-stream")
 

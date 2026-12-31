@@ -1,16 +1,18 @@
 import base64
+from pathlib import Path
 
 from conftest import FakeProvider, make_pdf
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+import app.graph as graph_module
 import app.rag as rag_module
 from app.config import Settings
-from app.graph import PII_ANONYMIZER, get_langsmith_tracer
+from app.graph import PII_ANONYMIZER, build_graph, get_langsmith_tracer, invoke_chat_graph
 from app.rag import RAGService
 from app.telemetry import DEFAULT_LOCAL_OTLP_ENDPOINT, resolve_otlp_config
-from eval.run_ragas import collect_rag_samples
+from eval.run_ragas import collect_rag_samples, compute_latency_stats, load_dataset
 
 
 def test_status_and_ui_endpoints(setup):
@@ -29,6 +31,8 @@ def test_status_and_ui_endpoints(setup):
     assert body["otel_target"] == "off"
     assert body["storage_backend"] == "in-memory"
     assert body["retrieval_mode"] == "hybrid"
+    assert body["chunking_mode"] == "structure"
+    assert body["rerank_enabled"] is True
     assert body["documents_count"] == 0
 
 
@@ -43,15 +47,52 @@ def test_chat_returns_langgraph_route_and_latency(setup):
         "/chat", json={"document_id": doc["document_id"], "question": "Warranty?"}
     ).json()
     assert answered["status"] == "answered"
-    assert answered["route"] == ["retrieve", "generate"]
+    assert answered["route"] == ["retrieve", "rerank", "generate"]
     assert isinstance(answered["latency_ms"], float)
     assert answered["traced"] is False
+
+    direct = client.post(
+        "/chat",
+        json={
+            "document_id": doc["document_id"],
+            "question": "Warranty?",
+            "retrieval_mode": "vector",
+            "rerank": False,
+        },
+    ).json()
+    assert direct["status"] == "answered"
+    assert direct["route"] == ["retrieve", "generate"]
 
     fallback = client.post(
         "/chat", json={"document_id": doc["document_id"], "question": "Weather?"}
     ).json()
     assert fallback["status"] == "no_context"
     assert fallback["route"] == ["retrieve", "fallback"]
+
+
+def test_rerank_reorders_multi_chunk_candidates_in_graph(monkeypatch):
+    settings = Settings(
+        _env_file=None,
+        embedding_dimensions=3,
+        top_k=2,
+        rerank_candidates=4,
+        rerank_enabled=True,
+    )
+    provider = FakeProvider()
+    monkeypatch.setattr(provider, "embed", lambda texts: [[1.0, 0.0, 0.0] for _ in texts])
+    provider.rerank = lambda question, candidates, top_k: [
+        c.model_copy(update={"rerank_score": 0.95 if c.page == 2 else 0.2})
+        for c in reversed(candidates)
+    ][:top_k]
+
+    service = RAGService(settings, provider)
+    doc = service.ingest("manual.pdf", make_pdf("The warranty lasts two years.", pages=2))
+    graph = build_graph(service)
+    result, _, _ = invoke_chat_graph(graph, settings, doc.document_id, "Warranty?")
+
+    assert result["route"] == ["retrieve", "rerank", "generate"]
+    assert [s.page for s in result["sources"]] == [2, 1]
+    assert result["sources"][0].rerank_score == 0.95
 
 
 def test_langsmith_pii_anonymizer_masks_sensitive_data():
@@ -67,6 +108,22 @@ def test_langsmith_pii_anonymizer_masks_sensitive_data():
 def test_langsmith_tracer_is_disabled_without_key():
     settings = Settings(_env_file=None, langsmith_api_key="")
     assert get_langsmith_tracer(settings) is None
+
+
+def test_langsmith_flushes_after_traced_graph_run(monkeypatch):
+    from langchain_core.callbacks import BaseCallbackHandler
+
+    flushed = []
+    monkeypatch.setattr(graph_module, "get_langsmith_tracer", lambda s: BaseCallbackHandler())
+    monkeypatch.setattr(graph_module, "flush_langsmith", lambda: flushed.append(True))
+
+    settings = Settings(_env_file=None, embedding_dimensions=3)
+    service = RAGService(settings, FakeProvider())
+    doc = service.ingest("manual.pdf", make_pdf("The warranty lasts two years."))
+    graph = build_graph(service)
+    _, _, traced = invoke_chat_graph(graph, settings, doc.document_id, "Warranty?")
+    assert traced is True
+    assert flushed == [True]
 
 
 def test_resolve_otlp_config_modes():
@@ -126,7 +183,7 @@ def test_rag_retrieval_emits_custom_otel_span(monkeypatch):
     assert second.attributes["rag.low_similarity_fallback"] is True
 
 
-def test_collect_rag_samples_for_ragas_offline(tmp_path):
+def test_collect_rag_samples_and_latency_stats_offline(tmp_path):
     pdf_file = tmp_path / "warranty.pdf"
     pdf_file.write_bytes(make_pdf("The warranty lasts two years."))
     settings = Settings(
@@ -143,11 +200,23 @@ def test_collect_rag_samples_for_ragas_offline(tmp_path):
     assert meta == {"filename": "warranty.pdf", "pages": 1, "chunks": 1}
     assert len(samples) == 2
     assert samples[0]["status"] == "answered"
-    assert samples[0]["route"] == ["retrieve", "generate"]
+    assert samples[0]["route"] == ["retrieve", "rerank", "generate"]
     assert samples[0]["retrieved_contexts"] == ["The warranty lasts two years."]
     assert samples[1]["status"] == "no_context"
     assert samples[1]["route"] == ["retrieve", "fallback"]
     assert samples[1]["retrieved_contexts"] == []
+
+    stats = compute_latency_stats([100.0, 200.0, 300.0, 400.0, 1000.0])
+    assert stats["count"] == 5
+    assert stats["p50_ms"] == 300.0
+    assert stats["p95_ms"] >= 880.0
+    assert stats["p99_ms"] >= 970.0
+
+
+def test_bundled_eval_dataset_has_twelve_items():
+    dataset_path = Path(__file__).resolve().parent.parent / "eval" / "sample_dataset.json"
+    items = load_dataset(dataset_path)
+    assert len(items) == 12
 
 
 def test_chat_stream_sse_answered_and_fallback(setup):
@@ -166,6 +235,14 @@ def test_chat_stream_sse_answered_and_fallback(setup):
     assert "event: token" in resp.text
     assert "event: done" in resp.text
     assert '"status": "answered"' in resp.text
+    assert '"route": ["retrieve", "rerank", "generate"]' in resp.text
+
+    no_rerank = client.post(
+        "/chat/stream",
+        json={"document_id": doc["document_id"], "question": "Warranty?", "rerank": False},
+    )
+    assert no_rerank.status_code == 200
+    assert '"route": ["retrieve", "generate"]' in no_rerank.text
 
     fallback = client.post(
         "/chat/stream",
@@ -195,8 +272,6 @@ def test_hybrid_bm25_rrf_boosts_lexical_match(monkeypatch):
         retrieval_mode="hybrid",
     )
     provider = FakeProvider()
-    # Both chunks have identical dense cosine similarity (1.0),
-    # so BM25 lexical match should break the tie and rank chunk 2 first.
     monkeypatch.setattr(
         provider,
         "embed",
