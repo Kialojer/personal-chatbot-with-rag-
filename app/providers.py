@@ -86,6 +86,11 @@ class OpenAIProvider:
             raise ProviderError("Embedding provider is unavailable.") from exc
         return [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
 
+    def _model_kwargs(self, *, deterministic: bool = False) -> dict:
+        if self.settings.answer_model.startswith("gpt-6"):
+            return {"reasoning": {"effort": "none"}}
+        return {"temperature": 0} if deterministic else {}
+
     def rerank(self, question: str, candidates: list[Source], top_k: int) -> list[Source]:
         if len(candidates) <= 1:
             return candidates[:top_k]
@@ -95,11 +100,11 @@ class OpenAIProvider:
             response = self.client.responses.parse(
                 model=self.settings.answer_model,
                 store=False,
-                temperature=0,
                 max_output_tokens=160,
                 instructions=RERANK_INSTRUCTIONS,
                 input=_format_evidence(question, candidates, compact=True),
                 text_format=RerankOutput,
+                **self._model_kwargs(deterministic=True),
             )
         except OpenAIError as exc:
             raise ProviderError("Rerank provider is unavailable.") from exc
@@ -133,6 +138,7 @@ class OpenAIProvider:
                 max_output_tokens=500,
                 instructions=ANSWER_INSTRUCTIONS,
                 input=_format_evidence(question, sources),
+                **self._model_kwargs(),
             )
         except OpenAIError as exc:
             raise ProviderError("Answer provider is unavailable.") from exc
@@ -152,6 +158,7 @@ class OpenAIProvider:
                 max_output_tokens=500,
                 instructions=ANSWER_INSTRUCTIONS,
                 input=_format_evidence(question, sources),
+                **self._model_kwargs(),
             ) as stream:
                 for event in stream:
                     if getattr(event, "type", "") == "response.output_text.delta":

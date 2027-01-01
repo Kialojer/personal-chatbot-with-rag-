@@ -34,7 +34,7 @@ def test_openai_adapter_over_mock_http():
                 "id": "resp_test",
                 "object": "response",
                 "created_at": 0,
-                "model": "gpt-4o-mini",
+                "model": "gpt-6-luna",
                 "status": "completed",
                 "output": [
                     {
@@ -77,8 +77,9 @@ def test_openai_adapter_over_mock_http():
     assert answer == "Two years. [1]"
     assert requests[0][1]["dimensions"] == 256
     assert requests[0][1]["model"] == "text-embedding-3-small"
-    assert requests[1][1]["model"] == "gpt-4o-mini"
+    assert requests[1][1]["model"] == "gpt-6-luna"
     assert requests[1][1]["store"] is False
+    assert requests[1][1]["reasoning"] == {"effort": "none"}
     assert "[1] (page 1)\nTwo years." in requests[1][1]["input"]
 
 
@@ -93,7 +94,7 @@ def test_openai_structured_rerank_over_mock_http():
                 "id": "resp_rerank",
                 "object": "response",
                 "created_at": 0,
-                "model": "gpt-4o-mini",
+                "model": "gpt-6-luna",
                 "status": "completed",
                 "output": [
                     {

@@ -138,8 +138,11 @@ def score_with_ragas(samples: list[dict[str, Any]], settings: Settings) -> dict[
     llm_kwargs: dict[str, Any] = {
         "model": settings.answer_model,
         "api_key": api_key,
-        "temperature": 0,
     }
+    if settings.answer_model.startswith("gpt-6"):
+        llm_kwargs["reasoning_effort"] = "none"
+    else:
+        llm_kwargs["temperature"] = 0
     emb_kwargs: dict[str, Any] = {
         "model": settings.embedding_model,
         "api_key": api_key,

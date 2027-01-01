@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     openai_base_url: str = ""
     embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = Field(default=256, ge=1, le=3072)
-    answer_model: str = "gpt-4o-mini"
+    answer_model: str = "gpt-6-luna"
     top_k: int = Field(default=2, ge=1, le=10)
     min_similarity: float = Field(default=0.25, ge=-1, le=1)
     retrieval_mode: str = "hybrid"
